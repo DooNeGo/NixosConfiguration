@@ -2,8 +2,9 @@
 # PreToolUse(Bash): ask before git commands that change `main` or cannot be taken back, in any spelling
 # (`git -C dir push`, `git branch -df`, `a && git merge x`). A permission prefix rule matches one spelling only.
 # Always asked: push, clean, reset --hard, checkout/restore of ".", force delete of a branch, tag -f. Asked only
-# for main: merge, rebase and any reset while main is checked out, and branch -f/-M, switch -C, checkout -B,
-# update-ref that name main. Other branches are the agent's to rewrite.
+# for main: merge, rebase and any reset while main is checked out, a merge inside a compound command, a rebase
+# whose last operand is main, and branch -f/-d/-m, switch -C, checkout -B, update-ref that name main. Denied: `+refspec`
+# and --mirror pushes (the -f/--force spellings are denied by settings.json). Other branches are the agent's to rewrite.
 # A false positive costs one question; the force-push deny rule in settings.json still wins over this ask.
 # Exit 1 does not block: without jq the prefix ask rules in settings.json stay as the fallback (blocking would stop every Bash call).
 input=$(cat)
@@ -12,10 +13,22 @@ cmd=$(jq -r '.tool_input.command // empty' <<< "$input") || {
   exit 1
 }
 cwd=$(jq -r '.cwd // empty' <<< "$input")
+cwd=${cwd:-$PWD}
 
 is_main() { [ "$1" = main ] || [ "$1" = refs/heads/main ]; }
 
+# One plain git command with quoted or escaped arguments: a separator inside an argument cannot start a second command.
+is_literal_git_command() {
+  local plain=$'[^;&|()\'"\\\\`$\n]'
+  local escaped=$'\\\\[^\n]'
+  local single_quoted="'[^']*'"
+  local double_quoted='"([^"\\`$]|\\.)*"'
+  local word="($plain|$escaped|$single_quoted|$double_quoted)"
+  [[ $1 != *$'\n'* && $1 =~ ^[[:blank:]]*git[[:blank:]]+$word+$ ]]
+}
+
 reason=""
+deny=""
 while IFS= read -r segment; do
   read -ra t <<< "$segment"
   i=0
@@ -27,7 +40,11 @@ while IFS= read -r segment; do
   while [ "$i" -lt "${#t[@]}" ]; do
     case "${t[$i]}" in
       -C)
-        dir=${t[$((i + 1))]:-$dir}
+        argument=${t[$((i + 1))]:-}
+        case "$argument" in
+          /*) dir=$argument ;;
+          ?*) dir="$dir/$argument" ;;
+        esac
         i=$((i + 2))
         ;;
       -c | --git-dir | --work-tree | --namespace) i=$((i + 2)) ;;
@@ -50,8 +67,54 @@ while IFS= read -r segment; do
   done
   on_main() { [ "$(git -C "${dir:-.}" branch --show-current 2> /dev/null)" = main ]; }
   case "$sub" in
-    push | clean) reason="git $sub" ;;
-    merge | rebase) on_main && reason="git $sub on main" ;;
+    push)
+      for a in "${rest[@]}"; do
+        case "$a" in
+          +* | --mirror) deny="git push $a rewrites the remote" ;;
+        esac
+      done
+      reason="git push"
+      ;;
+    clean) reason="git clean" ;;
+    merge)
+      if on_main; then
+        reason="git merge on main"
+      elif [ "$segment" != "$cmd" ] && ! is_literal_git_command "$cmd"; then
+        # `git switch main && git merge x` merges on main although the branch is not main yet.
+        reason="git merge inside a compound command"
+      fi
+      ;;
+    rebase)
+      if on_main; then
+        reason="git rebase on main"
+      else
+        # `git rebase <upstream> main` rewrites main: the last operand is the branch being rebased.
+        operands=()
+        skip_value=false
+        parse_options=true
+        for a in "${rest[@]}"; do
+          if "$skip_value"; then
+            skip_value=false
+            continue
+          fi
+          if "$parse_options"; then
+            case "$a" in
+              --) parse_options=false; continue ;;
+              --onto | --exec | -x | --strategy | -s | --strategy-option | -X | --empty)
+                skip_value=true
+                continue
+                ;;
+              -*) continue ;;
+            esac
+          fi
+          operands+=("$a")
+        done
+        if [ "${#operands[@]}" -ge 2 ]; then
+          target=${operands[-1]//[\"\']/}
+          is_main "$target" && reason="git rebase on main"
+        fi
+      fi
+      ;;
     reset)
       if [[ "$flags" == *" --hard "* ]]; then
         reason="git reset --hard (discards work)"
@@ -62,8 +125,8 @@ while IFS= read -r segment; do
     branch)
       if [[ "$letters" == *D* ]] || { [[ "$letters" == *d* || "$flags" == *" --delete "* ]] && [[ "$letters" == *f* || "$flags" == *" --force "* ]]; }; then
         reason="git branch force delete"
-      elif [[ "$letters" == *M* ]]; then
-        for p in "${pos[@]}"; do is_main "$p" && reason="git branch -M onto main"; done
+      elif [[ "$letters" == *[dMm]* || "$flags" == *" --delete "* || "$flags" == *" --move "* ]]; then
+        for p in "${pos[@]}"; do is_main "$p" && reason="git branch move or delete involving main"; done
       elif [[ "$letters" == *f* || "$flags" == *" --force "* ]]; then
         is_main "${pos[0]:-}" && reason="git branch -f main"
       fi
@@ -86,8 +149,13 @@ while IFS= read -r segment; do
       fi
       ;;
   esac
-  [ -z "$reason" ] || break
+  [ -z "$reason$deny" ] || break
 done < <(printf '%s\n' "$cmd" | sed -E 's/(&&|\|\||;|\||\()/\n/g')
+if [ -n "$deny" ]; then
+  jq -n --arg r "$deny: force pushes are prohibited" \
+    '{hookSpecificOutput: {hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: $r}}'
+  exit 0
+fi
 [ -n "$reason" ] || exit 0
 jq -n --arg r "$reason: the owner confirms it" \
   '{hookSpecificOutput: {hookEventName: "PreToolUse", permissionDecision: "ask", permissionDecisionReason: $r}}'
