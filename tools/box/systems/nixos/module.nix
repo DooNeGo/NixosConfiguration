@@ -3,10 +3,9 @@ let
   # Not tested yet, and they need what the box lacks (a btrfs mount, a disk, the network, secrets). Each comes back
   # with the environment it needs when a change asks for it.
   disabledUnits = [
-    "awg-exit-node"
     "btrbk-home"
     "btrbk-system"
-    "sing-box-main-awg-prepare"
+    "wg-quick-awg0"
   ];
 in
 {
@@ -36,12 +35,12 @@ in
   };
 
   environment.etc."sing-box/box-credential".text =
-    "vless://00000000-0000-4000-8000-000000000001@192.0.2.1:443?type=tcp\n";
+    "vless://00000000-0000-4000-8000-000000000001@127.0.0.1:29920?type=ws&path=%2Fbox&security=none\n";
   systemd.services =
     lib.genAttrs disabledUnits (_: {
       enable = lib.mkForce false;
     })
     // {
-      sing-box-credits-fetch.environment.SING_BOX_VLESS_CREDENTIAL_FILE = lib.mkForce "/etc/sing-box/box-credential";
+      sing-box-vless-fetch-credits.environment.SING_BOX_VLESS_CREDENTIAL_FILE = lib.mkForce "/etc/sing-box/box-credential";
     };
 }

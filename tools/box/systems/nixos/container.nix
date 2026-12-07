@@ -25,20 +25,28 @@ in
   services = {
     # The container uses the host resolver, which resolved cannot run with.
     resolved.enable = lib.mkForce false;
+    sing-box-router.tunnels.tailnet-exit.exitNode = lib.mkForce null;
     displayManager.sddm.package = lib.mkForce (import ../../stubs/sddm.nix { inherit pkgs; });
   };
 
-  systemd.services."user@" = {
-    overrideStrategy = "asDropin";
-    environment.XDG_RUNTIME_DIR = "/run/user/%i";
-    serviceConfig = {
-      User = "";
-      PAMName = "";
-      DelegateSubgroup = "";
-      ExecStart = [
-        ""
-        "${userManager} %i"
-      ];
+  systemd = {
+    # This backend has no /dev/net/tun. The router and its refresh checks run in the VM.
+    timers.sing-box-vless-fetch-credits.enable = lib.mkForce false;
+    services = {
+      sing-box.enable = lib.mkForce false;
+      "user@" = {
+        overrideStrategy = "asDropin";
+        environment.XDG_RUNTIME_DIR = "/run/user/%i";
+        serviceConfig = {
+          User = "";
+          PAMName = "";
+          DelegateSubgroup = "";
+          ExecStart = [
+            ""
+            "${userManager} %i"
+          ];
+        };
+      };
     };
   };
 }

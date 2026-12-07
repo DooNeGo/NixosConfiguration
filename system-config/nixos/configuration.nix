@@ -18,9 +18,8 @@
     ./murmur.nix
     ./printing.nix
     ./network.nix
-    ./sing-box.nix
+    ./sing-box-router.nix
     ./tailscale.nix
-    ./awg-exit-node.nix
     ./sshd.nix
     ./nvidia.nix
     ./razer.nix

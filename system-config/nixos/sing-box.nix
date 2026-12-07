@@ -1,503 +1,639 @@
 {
   config,
-  pkgs,
   lib,
+  pkgs,
   ...
 }:
-
 let
-  # Instance definitions: the one attrset to edit. evalModules gives them the
-  # types and defaults below without making this module's config depend on itself.
-  instances =
-    (lib.evalModules {
-      modules = [
-        {
-          options.instances = lib.mkOption { type = lib.types.attrsOf (lib.types.submodule instanceModule); };
-        }
-        {
-          instances = {
-            main = {
-              kind = "awg";
-              exitNode = true;
-              listenAddress = "127.0.0.1";
-              listenPort = 2080;
-              credentialFile = "/etc/sing-box/main-awg.conf";
-              proxyDomains = [
-                "aistudio.google.com"
-                "gemini.google.com"
-                "googleapis.com"
-                "openai.com"
-                "chatgpt.com"
-                "muse.ai"
-                "jetbrains.com"
-                "swagger.io"
-                "anthropic.com"
-                "claude.ai"
-                "claude.com"
-                "bing.com"
-                "microsoft.com"
-              ];
-              routeMatch = "domain_suffix";
-              tun = {
-                address = "172.19.0.1/30";
-                fakeRange = "198.18.0.0/16";
-              };
-              awg = {
-                interface = "awg0";
-                table = 51820;
-              };
-            };
-
-            credits = {
-              kind = "vless";
-              listenAddress = "127.0.0.1";
-              listenPort = 2081;
-              credentialFile = "/etc/sing-box/credits-credential";
-              proxyDomains = [
-                "gitlab.credits.com"
-                "mobileapi-stage.credits.com"
-                "chats-stage.credits.com"
-                "web-wallet-stage.credits.com"
-              ];
-              routeMatch = "domain_suffix";
-              tun = {
-                address = "172.19.0.5/30";
-                fakeRange = "198.19.0.0/16";
-              };
-              vless = {
-                runtimeKey = "/etc/sing-box/credits-key";
-                fetchIntervalSec = 21600;
-                onBootSec = "2min";
-              };
-            };
-          };
-        }
-      ];
-    }).config.instances;
-
-  instanceModule = {
-    options = {
-      kind = lib.mkOption {
-        type = lib.types.enum (lib.attrNames kindFiles);
-        description = "Tunnel kind: the file sing-box/kinds/<kind>.nix.";
-      };
-      listenAddress = lib.mkOption {
-        type = lib.types.str;
-        default = "127.0.0.1";
-      };
-      listenPort = lib.mkOption { type = lib.types.port; };
-      credentialFile = lib.mkOption {
-        type = lib.types.strMatching "/etc/.+";
-        description = "Where agenix delivers the credential: vless:// link, subscription URL, AmneziaWG .conf or Amnezia vpn:// string.";
-      };
-      proxyDomains = lib.mkOption { type = lib.types.nonEmptyListOf lib.types.str; };
-      routeMatch = lib.mkOption {
-        type = lib.types.enum [
-          "domain"
-          "domain_suffix"
-        ];
-      };
-      exitNode = lib.mkOption {
-        type = lib.types.bool;
-        default = false;
-        description = "The Tailscale exit node forwards into this instance's tunnel (kinds that own an interface; at most one instance).";
-      };
-      tun = lib.mkOption {
-        description = ''
-          Fake-IP TUN next to the proxy port: programs that ignore HTTP(S)_PROXY reach proxyDomains through the tunnel.
-          systemd-networkd owns the persistent link, its fake-IP route and the resolved routing domains; with sing-box down the names do not resolve.
-        '';
-        default = null;
-        type = lib.types.nullOr (
-          lib.types.submodule {
-            options = {
-              address = lib.mkOption {
-                type = lib.types.strMatching "${ipv4}/30";
-                description = "Address of the link with its /30 prefix, host .1 or .2 of its block; the other host is where sing-box answers DNS for resolved.";
-              };
-              fakeRange = lib.mkOption {
-                type = lib.types.strMatching "${ipv4}/(8|9|1[0-9]|2[0-4])";
-                description = "IPv4 range of the fake addresses; routed to the link.";
-              };
-            };
-          }
-        );
-      };
-      awg = lib.mkOption {
-        description = "Settings of kind awg: the interface and routing table that wg-quick brings up.";
-        default = { };
-        type = lib.types.submodule {
-          options = {
-            interface = lib.mkOption {
-              # kernel limit: interface names are at most 15 characters
-              type = lib.types.strMatching "[a-z][a-z0-9]{0,14}";
-            };
-            table = lib.mkOption {
-              # 0 and 253-255 are reserved, 52 is Tailscale's table
-              type = lib.types.ints.between 256 2147483647;
-            };
-          };
-        };
-      };
-      vless = lib.mkOption {
-        description = "Settings of kind vless: the -fetch oneshot that resolves the credential into runtimeKey.";
-        default = { };
-        type = lib.types.submodule {
-          options = {
-            runtimeKey = lib.mkOption { type = lib.types.strMatching "/etc/.+"; };
-            fetchIntervalSec = lib.mkOption {
-              type = lib.types.ints.positive;
-              default = 21600;
-            };
-            onBootSec = lib.mkOption {
-              type = lib.types.str;
-              default = "2min";
-            };
-          };
-        };
-      };
-    };
+  cfg = config.services.sing-box-router;
+  process = import ./sing-box/process-policy.nix {
+    inherit lib pkgs;
+    inherit (cfg) tunnels;
   };
-
-  ipv4 =
-    let
-      octet = "(25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])";
-    in
-    lib.concatStringsSep "\\." (lib.replicate 4 octet);
-
-  python = "${pkgs.python3}/bin/python3";
-
+  processInterfaces = map (lane: lane.interface) process.lanes;
+  allTunInterfaces = [ tun ] ++ processInterfaces;
+  fakeOutputInterfaces = lib.concatMapStringsSep ", " (name: ''"${name}"'') allTunInterfaces;
+  processNetworkUnits = lib.listToAttrs (
+    map (
+      lane:
+      lib.nameValuePair "40-${lane.interface}" {
+        matchConfig.Name = lane.interface;
+        networkConfig.ConfigureWithoutCarrier = true;
+        linkConfig.RequiredForOnline = "no";
+        routes =
+          map
+            (Destination: {
+              inherit Destination;
+              Table = lane.table;
+            })
+            [
+              "0.0.0.0/0"
+              "::/0"
+            ];
+        routingPolicyRules =
+          map
+            (Family: {
+              inherit Family;
+              FirewallMark = lane.mark;
+              Table = lane.table;
+              Priority = 5100;
+            })
+            [
+              "ipv4"
+              "ipv6"
+            ];
+      }
+    ) process.lanes
+  );
+  tunnelsOf = type: lib.filterAttrs (_: tunnel: tunnel.type == type) cfg.tunnels;
+  # Instances of a kind are numbered in name order; the number keeps their interface names and tables apart.
+  awgKinds = lib.imap0 (
+    index: tag:
+    import ./sing-box/kinds/awg.nix {
+      inherit
+        lib
+        pkgs
+        tag
+        index
+        ;
+      inherit (process) directMark;
+      tunnel = cfg.tunnels.${tag};
+    }
+  ) (lib.attrNames (tunnelsOf "amneziawg"));
+  vlessKinds = map (
+    tag:
+    import ./sing-box/kinds/vless.nix {
+      inherit
+        config
+        pkgs
+        tag
+        generatorEnv
+        ;
+      tunnel = cfg.tunnels.${tag};
+    }
+  ) (lib.attrNames (tunnelsOf "vless"));
+  kinds = awgKinds ++ vlessKinds;
+  kindUnits = lib.concatMap (kind: kind.units) kinds;
+  exitTunnels = lib.filterAttrs (_: tunnel: tunnel.exitNode != null) (tunnelsOf "tailscale");
+  instancesFile = (pkgs.formats.json { }).generate "sing-box-instances.json" (
+    map (kind: kind.instance) kinds
+  );
+  normalizeSuffix = suffix: lib.toLower (lib.removeSuffix "." suffix);
+  domainRules = lib.sort (a: b: builtins.stringLength a.suffix > builtins.stringLength b.suffix) (
+    lib.concatLists (
+      lib.mapAttrsToList (
+        tag: tunnel:
+        map (suffix: {
+          inherit tag;
+          suffix = normalizeSuffix suffix;
+        }) tunnel.domainSuffixes
+      ) cfg.tunnels
+    )
+  );
+  domains = map (rule: rule.suffix) domainRules;
+  tun = "sbtun-router";
+  tunAddress = "172.19.0.1/30";
+  splitDnsLink = "sbdns-router";
+  splitDns = "172.19.0.5";
+  splitDnsPort = 5354;
+  uplinkDnsPort = 5356;
+  bootstrapNsswitch = pkgs.runCommand "sing-box-bootstrap-nsswitch" { } ''
+    sed -E 's/^hosts:.*/hosts: files dns/' ${config.environment.etc."nsswitch.conf".source} > "$out"
+  '';
+  bootstrapResolver = [
+    "${bootstrapNsswitch}:/etc/nsswitch.conf"
+    "/run/systemd/resolve/resolv.conf:/etc/resolv.conf"
+  ];
+  bootstrapNetwork = lib.mkIf process.enabled {
+    BindReadOnlyPaths = bootstrapResolver;
+    InaccessiblePaths = [ "-/run/nscd/socket" ];
+  };
+  fakeRange = "198.18.0.0/15";
+  fakeRange6 = "fd66::/48";
+  fakeRanges = [
+    fakeRange
+    fakeRange6
+  ];
+  fakeTable = 51821;
+  octet = "(25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])";
+  ipv4 = "(${octet}\\.){3}${octet}";
+  ipAddress = lib.types.addCheck lib.types.str (
+    address:
+    builtins.match ipv4 address != null
+    || (
+      lib.hasInfix ":" address
+      && !lib.hasInfix "/" address
+      && (builtins.tryEval (lib.network.ipv6.fromString address).address).success
+    )
+  );
+  useNativeTailscaleDns = lib.any (tunnel: tunnel.dnsServer == null) (lib.attrValues exitTunnels);
+  outbound = tag: {
+    type = "block";
+    inherit tag;
+  };
+  # The exit resolves its own names, so the endpoint's resolver goes in front of the route.
+  routeVia =
+    match: tag:
+    lib.optional (exitTunnels ? ${tag}) (
+      match
+      // {
+        action = "resolve";
+        server = "dns-${tag}";
+        disable_cache = true;
+      }
+    )
+    ++ [
+      (
+        match
+        // {
+          action = "route";
+          outbound = tag;
+        }
+      )
+    ];
+  generator = pkgs.runCommand "sing-box-generator" { } ''
+    install -D ${./sing-box/generate-config.py} "$out/generate-config.py"
+    install -D ${./sing-box/kinds/awg.py} "$out/kinds/awg.py"
+    install -D ${./sing-box/kinds/vless.py} "$out/kinds/vless.py"
+  '';
+  settingsFile =
+    (pkgs.formats.json { }).generate "sing-box-static.json"
+      config.services.sing-box.settings;
+  generatorEnv = {
+    SING_BOX_STATIC_CONFIG = "${settingsFile}";
+    SING_BOX_INSTANCES = "${instancesFile}";
+    SING_BOX_GENERATOR = "${generator}/generate-config.py";
+  };
   waitLink = pkgs.writeShellApplication {
     name = "sing-box-wait-link";
     text = builtins.readFile ./sing-box/wait-link.sh;
-    runtimeInputs = with pkgs; [ coreutils ];
+    runtimeInputs = [ pkgs.coreutils ];
   };
-
-  decodeVpn = pkgs.writeTextFile {
-    name = "sing-box-decode-vpn.py";
-    text = builtins.readFile ./sing-box/decode-vpn.py;
-  };
-
-  singBoxCmd =
-    name:
-    "${pkgs.sing-box}/bin/sing-box -D /var/lib/sing-box/${name} -C /etc/sing-box -c /run/sing-box/${name}/config.json";
-
-  ports = lib.mapAttrsToList (_: i: i.listenPort) instances;
-  allUnique = xs: lib.length (lib.unique xs) == lib.length xs;
-
-  shared = { inherit decodeVpn; };
-
-  kindFiles = {
-    awg = ./sing-box/kinds/awg.nix;
-    vless = ./sing-box/kinds/vless.nix;
-  };
-
-  # Python imports `kinds` from the real directory of the script, so the files are copied, not linked.
-  generator = pkgs.runCommand "sing-box-generator" { } ''
-    install -D ${./sing-box/generate-config.py} $out/generate-config.py
-    ${lib.concatMapStrings (k: "install -D ${./sing-box/kinds + "/${k}.py"} $out/kinds/${k}.py\n") (
-      lib.attrNames kindFiles
-    )}
-    touch $out/kinds/__init__.py
-  '';
-
-  kindDefaults = {
-    services = { };
-    timers = { };
-    extraConfig = { };
-    deps = [ ];
-    restartTriggers = [ ];
-    environment = { };
-    serviceConfig = { };
-    failureUnits = [ ];
-    exitTunnel = null;
-    claims = { };
-    assertions = [ ];
-  };
-
-  kindResult =
-    name: inst:
-    let
-      result = import kindFiles.${inst.kind} {
-        inherit
-          pkgs
-          lib
-          name
-          inst
-          shared
-          ;
-        secretFile = config.age.secrets."${inst.kind}-${name}".file;
-      };
-      unknown = lib.attrNames (builtins.removeAttrs result (lib.attrNames kindDefaults));
-    in
-    if unknown == [ ] then
-      kindDefaults // result
-    else
-      throw "sing-box kind '${inst.kind}' returns unknown fields: ${toString unknown}";
-
-  results = lib.mapAttrs kindResult instances;
-  resultList = lib.attrValues results;
-
-  mkService =
-    name: inst:
-    let
-      kind = results.${name};
-      deps = [ "network-online.target" ] ++ kind.deps;
-    in
-    lib.nameValuePair "sing-box-${name}" {
-      description = "sing-box instance '${name}' [${inst.kind}] (${toString (builtins.length inst.proxyDomains)} domains -> port ${toString inst.listenPort})";
-      # wants, not bindsTo: a tunnel restart must not take the proxy down;
-      # sing-box binds every new socket to the interface again.
-      wants = deps;
-      after = deps;
-      wantedBy = [ "multi-user.target" ];
-      inherit (kind) restartTriggers;
-      environment = {
-        SING_BOX_KIND = inst.kind;
-        SING_BOX_OUT_FILE = "/run/sing-box/${name}/config.json";
-        SING_BOX_LISTEN_ADDRESS = inst.listenAddress;
-        SING_BOX_LISTEN_PORT = toString inst.listenPort;
-        SING_BOX_PROXY_DOMAINS = builtins.toJSON inst.proxyDomains;
-        SING_BOX_ROUTE_MATCH = inst.routeMatch;
-      }
-      // lib.optionalAttrs (inst.tun != null) {
-        SING_BOX_TUN = builtins.toJSON (tunFull name inst);
-      }
-      // kind.environment;
-      serviceConfig = {
-        Type = "simple";
-        User = "sing-box";
-        Group = "sing-box";
-        RuntimeDirectory = "sing-box/${name}";
-        RuntimeDirectoryMode = "0700";
-        StateDirectory = "sing-box/${name}";
-        StateDirectoryMode = "0700";
-        WorkingDirectory = "/var/lib/sing-box/${name}";
-        ExecStartPre =
-          lib.optional (inst.tun != null) "${waitLink}/bin/sing-box-wait-link ${tunLink name}"
-          ++ [
-            "${python} ${generator}/generate-config.py"
-            "${singBoxCmd name} check"
-          ];
-        ExecStart = "${singBoxCmd name} run";
-        Restart = "on-failure";
-        RestartSec = 3;
-        LimitNOFILE = "infinity";
-        NoNewPrivileges = true;
-        ProtectSystem = "strict";
-        ProtectHome = true;
-        PrivateTmp = true;
-        ProtectKernelTunables = true;
-        ProtectControlGroups = true;
-        RestrictAddressFamilies = [
-          "AF_INET"
-          "AF_INET6"
-          "AF_UNIX"
-          "AF_NETLINK"
-        ];
-      }
-      // lib.optionalAttrs (inst.tun != null) {
-        # attaching to the persistent link and setting its address needs CAP_NET_ADMIN
-        AmbientCapabilities = [ "CAP_NET_ADMIN" ];
-        CapabilityBoundingSet = [ "CAP_NET_ADMIN" ];
-      }
-      // kind.serviceConfig;
-    };
-
-  tunInstances = lib.filterAttrs (_: i: i.tun != null) instances;
-  tunLink = name: "sbtun-${name}";
-  tunAddr = t: lib.head (lib.splitString "/" t.address);
-  tunHost = t: lib.toInt (lib.last (lib.splitString "." (tunAddr t)));
-  # the other host of the /30 block of the link address
-  tunDns =
-    t:
-    let
-      octets = lib.splitString "." (tunAddr t);
-      last = tunHost t;
-    in
-    lib.concatStringsSep "." (
-      lib.take 3 octets ++ [ (toString (if lib.mod last 4 == 1 then last + 1 else last - 1)) ]
-    );
-  tunFull =
-    name: inst:
-    inst.tun
-    // {
-      interface = tunLink name;
-      dnsAddress = tunDns inst.tun;
-    };
-  # one unit file name per link, shared by the netdev and the network
-  byLink =
-    f: lib.mapAttrs' (name: inst: lib.nameValuePair "40-${tunLink name}" (f name inst)) tunInstances;
-  tuns = lib.mapAttrsToList (_: i: i.tun) tunInstances;
-
-  exitInstances = lib.filterAttrs (_: i: i.exitNode) instances;
-
-  # Values a kind claims (interface, table) must differ between all instances.
-  claims = lib.zipAttrsWith (_: lib.concatLists) (map (r: r.claims) resultList);
-  unitNames = lib.concatMap (r: lib.attrNames r.services) resultList;
-  timerNames = lib.concatMap (r: lib.attrNames r.timers) resultList;
-
-  commonAssertions = [
-    {
-      assertion = allUnique ports;
-      message = "sing-box.nix: listenPort must differ between instances, got ${toString ports}";
-    }
-    {
-      assertion = allUnique (unitNames ++ map (n: "sing-box-${n}") (lib.attrNames instances));
-      message = "sing-box.nix: two instances define the same systemd unit";
-    }
-    {
-      assertion = allUnique timerNames;
-      message = "sing-box.nix: two instances define the same systemd timer";
-    }
-    {
-      assertion = lib.all (n: (builtins.match "[a-z][a-z0-9_-]*" n) != null) (lib.attrNames instances);
-      message = "sing-box.nix: instance names must match [a-z][a-z0-9_-]*, got ${toString (lib.attrNames instances)}";
-    }
-    {
-      assertion = lib.length (lib.attrNames exitInstances) <= 1;
-      message = "sing-box.nix: at most one instance may set exitNode, got ${toString (lib.attrNames exitInstances)}";
-    }
-    {
-      assertion = lib.all (n: results.${n}.exitTunnel != null) (lib.attrNames exitInstances);
-      message = "sing-box.nix: exitNode is set on an instance whose kind owns no kernel interface: ${
-        toString (lib.attrNames (lib.filterAttrs (n: _: results.${n}.exitTunnel == null) exitInstances))
-      }";
-    }
-    {
-      assertion =
-        allUnique (map tunAddr tuns ++ map tunDns tuns) && allUnique (map (t: t.fakeRange) tuns);
-      message = "sing-box.nix: tun /30 blocks and fakeRange must differ between instances";
-    }
-    {
-      # .0 and .3 of a /30 are the network and the broadcast address
-      assertion = lib.all (t: lib.mod (tunHost t) 4 == 1 || lib.mod (tunHost t) 4 == 2) tuns;
-      message = "sing-box.nix: a tun address must be host .1 or .2 of its /30 block";
-    }
-    {
-      # resolved sends every subdomain of a proxied name to the TUN DNS; one that stayed direct would resolve back into the fake range
-      assertion = lib.all (i: i.routeMatch == "domain_suffix") (lib.attrValues tunInstances);
-      message = "sing-box.nix: an instance with tun needs routeMatch = \"domain_suffix\"";
-    }
-    {
-      # kernel limit on link names
-      assertion = lib.all (n: lib.stringLength (tunLink n) <= 15) (lib.attrNames tunInstances);
-      message = "sing-box.nix: the link name sbtun-<name> is at most 15 characters, got ${toString (lib.attrNames tunInstances)}";
-    }
-  ]
-  ++ lib.mapAttrsToList (claim: values: {
-    assertion = allUnique values;
-    message = "sing-box.nix: ${claim} must differ between instances, got ${toString values}";
-  }) claims
-  ++ lib.concatMap (r: r.assertions) resultList;
+  singBox = lib.getExe config.services.sing-box.package;
 in
 {
-  options.services.sing-box-tunnels.exitTunnel = lib.mkOption {
-    type = lib.types.nullOr (
-      lib.types.submodule {
-        options = {
-          interface = lib.mkOption { type = lib.types.str; };
-          table = lib.mkOption { type = lib.types.int; };
-        };
-      }
-    );
-    readOnly = true;
-    internal = true;
-    description = "Interface and routing table of the tunnel that carries Tailscale exit-node traffic, or null.";
-  };
-
-  options.services.sing-box-tunnels.fakeRanges = lib.mkOption {
-    type = lib.types.listOf lib.types.str;
-    readOnly = true;
-    internal = true;
-    description = "Fake-IP ranges of the instances with a tun; the exit-node traffic to them must reach sing-box.";
-  };
-
-  config = lib.mkMerge (
-    [
-      {
-        assertions = commonAssertions;
-
-        services = {
-          sing-box-tunnels = {
-            fakeRanges = map (t: t.fakeRange) tuns;
-            exitTunnel =
-              if exitInstances == { } then null else results.${lib.head (lib.attrNames exitInstances)}.exitTunnel;
-          };
-
-          # A tunnel that fails to come up would otherwise only reach the journal.
-          failure-notify.units = lib.concatMap (r: r.failureUnits) resultList;
-        };
-
-        users.users."sing-box" = {
-          isSystemUser = true;
-          group = "sing-box";
-          home = "/var/lib/sing-box";
-        };
-        users.groups."sing-box" = { };
-
-        environment = {
-          systemPackages = [ pkgs.sing-box ];
-
-          # Browser DoH bypasses the system resolver, so the fake addresses would never reach the browser.
-          # Firefox reads /etc/firefox/policies/policies.json, Google Chrome /etc/opt/chrome/policies/managed.
-          etc = lib.mkIf (tunInstances != { }) {
-            "firefox/policies/policies.json".text = builtins.toJSON {
-              policies.DNSOverHTTPS = {
-                Enabled = false;
-                Locked = true;
-              };
+  options.services.sing-box-router.tunnels = lib.mkOption {
+    description = "Named tunnel configurations and their domain suffixes.";
+    type = lib.types.attrsOf (
+      lib.types.submodule (
+        { name, config, ... }: {
+          options = {
+            type = lib.mkOption {
+              type = lib.types.enum [
+                "amneziawg"
+                "vless"
+                "tailscale"
+              ];
+              description = "Transport used by the tunnel.";
             };
-            "opt/chrome/policies/managed/dns.json".text = builtins.toJSON { DnsOverHttpsMode = "off"; };
+            domainSuffixes = lib.mkOption {
+              type = lib.types.listOf (lib.types.strMatching "[a-zA-Z0-9_-]+(\\.[a-zA-Z0-9_-]+)*\\.?");
+              default = [ ];
+              description = "DNS suffixes routed through the tunnel.";
+            };
+            processNames = lib.mkOption {
+              type = lib.types.listOf (lib.types.strMatching "[^/]+");
+              default = [ ];
+              description = "Exact executable basenames routed through this tunnel.";
+            };
+            configFile = lib.mkOption {
+              type = lib.types.nullOr (lib.types.strMatching "/.+");
+              default = null;
+              description = "Runtime path to the AmneziaWG or VLESS configuration.";
+            };
+            credentialSource = lib.mkOption {
+              type = lib.types.nullOr lib.types.path;
+              default = null;
+              description = "Store path of the encrypted configuration; a change restarts the AmneziaWG units.";
+            };
+            hostname = lib.mkOption {
+              type = lib.types.nonEmptyStr;
+              default = "nixos-sing-box-${name}";
+              description = "Name of the embedded Tailscale node.";
+            };
+            stateDirectory = lib.mkOption {
+              type = lib.types.nonEmptyStr;
+              default = "tailscale-${name}";
+              description = "State directory of the embedded Tailscale node, below the sing-box state directory.";
+            };
+            exitNode = lib.mkOption {
+              type = lib.types.nullOr lib.types.nonEmptyStr;
+              default = null;
+              description = "Remote Tailscale exit node hostname or address.";
+            };
+            dnsServer = lib.mkOption {
+              type = lib.types.nullOr (
+                if config.type == "amneziawg" then lib.types.strMatching ipv4 else ipAddress
+              );
+              default = null;
+              description = "Override the tunnel's native DNS with this resolver IP.";
+            };
+          };
+        }
+      )
+    );
+  };
+
+  config = {
+    assertions = [
+      {
+        assertion = process.uniqueNames;
+        message = "sing-box-router processNames must be unique.";
+      }
+      {
+        assertion = cfg.tunnels != { };
+        message = "sing-box-router needs at least one tunnel.";
+      }
+      {
+        assertion = lib.all (tunnel: tunnel.type == "tailscale" || tunnel.configFile != null) (
+          lib.attrValues cfg.tunnels
+        );
+        message = "sing-box-router requires configFile for AmneziaWG and VLESS tunnels.";
+      }
+      {
+        assertion = lib.all (tag: builtins.match "[a-z][a-z0-9-]*" tag != null) (lib.attrNames cfg.tunnels);
+        message = "sing-box-router tunnel names must be lowercase letters, digits and dashes.";
+      }
+      {
+        assertion = domains == lib.unique domains;
+        message = "sing-box-router domainSuffixes must be unique after normalization.";
+      }
+    ];
+
+    services = {
+      resolved.enable = true;
+      dnsmasq = lib.mkIf process.enabled {
+        enable = true;
+        resolveLocalQueries = false;
+        settings = {
+          listen-address = "127.0.0.1";
+          bind-interfaces = true;
+          port = uplinkDnsPort;
+          resolv-file = "/run/systemd/resolve/resolv.conf";
+        };
+      };
+      sing-box = {
+        enable = true;
+        package = lib.mkIf useNativeTailscaleDns (
+          pkgs.sing-box.overrideAttrs (old: {
+            patches = (old.patches or [ ]) ++ [ ./sing-box/tailscale-exit-dns.patch ];
+          })
+        );
+        settings = {
+          log = {
+            level = "warn";
+            timestamp = true;
+          };
+          inbounds = [
+            {
+              type = "mixed";
+              tag = "mixed-in";
+              listen = "127.0.0.1";
+              listen_port = 2080;
+            }
+            {
+              type = "tun";
+              tag = "tun-in";
+              interface_name = tun;
+              address = [
+                tunAddress
+                "fd65::1/126"
+              ];
+              auto_route = false;
+            }
+            {
+              type = "direct";
+              tag = "split-dns";
+              listen = splitDns;
+              listen_port = splitDnsPort;
+            }
+          ]
+          ++ map (lane: {
+            type = "tun";
+            tag = "process-${lane.tag}";
+            interface_name = lane.interface;
+            address = [
+              lane.address4
+              lane.address6
+            ];
+            auto_route = false;
+            stack = "gvisor";
+          }) process.lanes;
+          outbounds = [
+            {
+              type = "direct";
+              tag = "direct";
+            }
+          ]
+          ++ lib.mapAttrsToList (tag: _: outbound tag) (
+            lib.filterAttrs (tag: _: !(exitTunnels ? ${tag})) cfg.tunnels
+          );
+          endpoints = lib.mapAttrsToList (tag: tunnel: {
+            type = "tailscale";
+            inherit tag;
+            inherit (tunnel) hostname;
+            state_directory = tunnel.stateDirectory;
+            exit_node = tunnel.exitNode;
+          }) exitTunnels;
+          dns = {
+            servers = [
+              {
+                type = "udp";
+                tag = "dns-local";
+                server = "127.0.0.53";
+                bind_interface = "lo";
+              }
+              {
+                type = "fakeip";
+                tag = "dns-fakeip";
+                inet4_range = fakeRange;
+                inet6_range = fakeRange6;
+              }
+            ]
+            ++ lib.optional process.enabled {
+              type = "udp";
+              tag = "dns-direct";
+              server = "127.0.0.1";
+              server_port = uplinkDnsPort;
+              bind_interface = "lo";
+            }
+            ++ lib.mapAttrsToList (
+              tag: tunnel:
+              {
+                tag = "dns-${tag}";
+              }
+              // (
+                if tunnel.dnsServer == null then
+                  {
+                    type = "tailscale";
+                    endpoint = tag;
+                    accept_default_resolvers = true;
+                  }
+                else
+                  {
+                    type = "udp";
+                    server = tunnel.dnsServer;
+                    detour = tag;
+                  }
+              )
+            ) exitTunnels;
+            final = "dns-local";
+            rules = [
+              (
+                {
+                  inbound = [ "split-dns" ];
+                  query_type = [
+                    "A"
+                    "AAAA"
+                  ];
+                  action = "route";
+                  server = "dns-fakeip";
+                }
+                // lib.optionalAttrs (!process.enabled) { domain_suffix = domains; }
+              )
+              {
+                inbound = [ "split-dns" ];
+                domain_suffix = domains;
+                action = "predefined";
+                rcode = "NOERROR";
+              }
+            ]
+            ++ lib.optionals process.enabled [
+              {
+                inbound = [ "split-dns" ];
+                # Real address hints would bypass Fake-IP during connection setup.
+                query_type = [
+                  "HTTPS"
+                  "SVCB"
+                ];
+                action = "predefined";
+                rcode = "NOERROR";
+              }
+              {
+                inbound = [ "split-dns" ];
+                action = "route";
+                server = "dns-direct";
+              }
+            ]
+            ++ [
+              # The split DNS listener must never recurse via resolved.
+              {
+                inbound = [ "split-dns" ];
+                action = "predefined";
+                rcode = "REFUSED";
+              }
+            ];
+          };
+          route = {
+            default_domain_resolver = if process.enabled then "dns-direct" else "dns-local";
+            final = "direct";
+            rules =
+              lib.optional (exitTunnels != { }) {
+                inbound = lib.attrNames exitTunnels;
+                action = "reject";
+              }
+              ++ [
+                {
+                  inbound = [ "split-dns" ];
+                  action = "hijack-dns";
+                }
+              ]
+              ++ lib.concatMap ({ tag, suffix }: routeVia { domain_suffix = [ suffix ]; } tag) domainRules
+              ++ lib.concatMap (lane: routeVia { inbound = [ "process-${lane.tag}" ]; } lane.tag) process.lanes
+              ++ [
+                (
+                  if process.enabled then
+                    {
+                      inbound = [ "tun-in" ];
+                      action = "route";
+                      outbound = "direct";
+                    }
+                  else
+                    {
+                      inbound = [ "tun-in" ];
+                      action = "reject";
+                    }
+                )
+              ];
+          };
+          experimental.cache_file = {
+            enabled = true;
+            path = "router-cache.db";
+            store_fakeip = true;
           };
         };
+      };
+      failure-notify.units = [ "sing-box" ] ++ lib.concatMap (kind: kind.failureUnits) kinds;
+    };
 
-        # sing-box redirects each TCP connection to a listener on the link address; the firewall drops that input otherwise
-        networking.firewall.trustedInterfaces = map tunLink (lib.attrNames tunInstances);
-
-        systemd = {
-          services = lib.mkMerge ([ (lib.mapAttrs' mkService instances) ] ++ map (r: r.services) resultList);
-
-          timers = lib.mkMerge (map (r: r.timers) resultList);
-
-          network.netdevs = byLink (
-            name: _: {
+    systemd = {
+      network = {
+        netdevs = {
+          "40-${tun}" = {
+            netdevConfig = {
+              Kind = "tun";
+              Name = tun;
+            };
+            tunConfig = {
+              User = "sing-box";
+              Group = "sing-box";
+            };
+          };
+          "40-${splitDnsLink}".netdevConfig = {
+            Kind = "dummy";
+            Name = splitDnsLink;
+          };
+        }
+        // lib.listToAttrs (
+          map (
+            lane:
+            lib.nameValuePair "40-${lane.interface}" {
               netdevConfig = {
                 Kind = "tun";
-                Name = tunLink name;
+                Name = lane.interface;
               };
               tunConfig = {
                 User = "sing-box";
                 Group = "sing-box";
               };
             }
-          );
+          ) process.lanes
+        );
+        networks = {
+          "40-${tun}" = {
+            matchConfig.Name = tun;
+            # Keep addresses in both families so routes survive sing-box shutdown.
+            address = [
+              "172.19.0.6/32"
+              "fd65::6/128"
+            ];
+            networkConfig.ConfigureWithoutCarrier = true;
+            linkConfig.RequiredForOnline = "no";
+            routes = map (range: {
+              Destination = range;
+              Table = fakeTable;
+            }) fakeRanges;
+            # The destination-specific rule has to precede Tailscale's 5210–5270 rules.
+            routingPolicyRules = map (range: {
+              To = range;
+              Table = fakeTable;
+              Priority = 5200;
+            }) fakeRanges;
+          };
+          # Resolved drops a link's DNS scope when sing-box stops and its TUN loses carrier.
+          "40-${splitDnsLink}" = {
+            matchConfig.Name = splitDnsLink;
+            address = [ "${splitDns}/32" ];
+            dns = [ "${splitDns}:${toString splitDnsPort}" ];
+            domains = map (domain: "~${domain}") domains ++ lib.optional process.enabled "~.";
+            networkConfig.DNSDefaultRoute = false;
+            linkConfig.RequiredForOnline = "no";
+          };
+        }
+        // processNetworkUnits;
+      };
 
-          network.networks = byLink (
-            name: inst: {
-              matchConfig.Name = tunLink name;
-              address = [ inst.tun.address ];
-              routes = [ { Destination = inst.tun.fakeRange; } ];
-              dns = [ (tunDns inst.tun) ];
-              domains = map (d: "~${d}") inst.proxyDomains;
-              networkConfig.ConfigureWithoutCarrier = true;
-              linkConfig.RequiredForOnline = "no";
-            }
-          );
-        };
+      timers = lib.mergeAttrsList (map (kind: kind.timers or { }) kinds);
+      services = lib.mkMerge [
+        (lib.mergeAttrsList (map (kind: kind.services) kinds))
+        (lib.genAttrs kindUnits (_: {
+          serviceConfig = bootstrapNetwork;
+        }))
+        {
+          sing-box-process-policy = lib.mkIf process.enabled process.service;
+          sing-box = {
+            after = [
+              "systemd-networkd.service"
+              "systemd-resolved.service"
+            ]
+            ++ map (unit: "${unit}.service") (lib.concatMap (kind: kind.units) awgKinds)
+            ++ lib.optionals process.enabled [
+              "dnsmasq.service"
+              "sing-box-process-policy.service"
+            ];
+            wants = [
+              "systemd-networkd.service"
+              "systemd-resolved.service"
+            ]
+            ++ map (unit: "${unit}.service") (lib.concatMap (kind: kind.units) awgKinds)
+            ++ lib.optionals process.enabled [
+              "dnsmasq.service"
+              "sing-box-process-policy.service"
+            ];
+            restartTriggers = lib.concatMap (kind: kind.restartTriggers) awgKinds;
+            environment = generatorEnv;
+            serviceConfig = {
+              ExecStartPre = lib.mkForce (
+                map (name: "${lib.getExe waitLink} ${name}") allTunInterfaces
+                ++ [
+                  "${config.systemd.package}/lib/systemd/systemd-networkd-wait-online --interface=${splitDnsLink}:routable --ipv4 --timeout=30"
+                  "${pkgs.python3}/bin/python3 -B ${generator}/generate-config.py"
+                  "${singBox} -D /var/lib/sing-box -c /run/sing-box/config.json check"
+                ]
+              );
+              LoadCredential = map (kind: "${kind.instance.credential}:${kind.keyFile}") vlessKinds;
+              # systemd rejects an empty fallback, and the renderer strips the newline.
+              SetCredential = map (kind: "${kind.instance.credential}:\\n") vlessKinds;
+              AmbientCapabilities = [
+                "CAP_NET_ADMIN"
+                "CAP_NET_RAW"
+              ];
+              CapabilityBoundingSet = [
+                "CAP_NET_ADMIN"
+                "CAP_NET_RAW"
+              ];
+              NoNewPrivileges = true;
+              ProtectSystem = "strict";
+              ProtectHome = true;
+              PrivateTmp = true;
+              ProtectKernelTunables = true;
+              ProtectControlGroups = true;
+            };
+          };
+        }
+      ];
+    };
 
-        # vless-<name>.age: link, subscription URL or vpn:// string; awg-<name>.age: AmneziaWG .conf or vpn:// string
-        age.secrets = lib.mapAttrs' (
-          name: inst:
-          lib.nameValuePair "${inst.kind}-${name}" {
-            enable = true;
-            mode = "0600";
-            file = ../../secrets/${inst.kind}-${name}.age;
-            path = inst.credentialFile;
+    networking = {
+      wg-quick.interfaces = lib.mergeAttrsList (map (kind: kind.wgInterfaces) awgKinds);
+      firewall.trustedInterfaces = allTunInterfaces;
+      nftables.tables.sing-box-guard = {
+        family = "inet";
+        content = ''
+          chain input {
+            type filter hook input priority filter; policy accept;
+            ip daddr ${splitDns} iifname != "lo" drop
           }
-        ) instances;
-      }
-    ]
-    ++ map (r: r.extraConfig) resultList
-  );
+          chain output {
+            type filter hook output priority filter; policy accept;
+            ip daddr ${fakeRange} oifname != { ${fakeOutputInterfaces} } drop
+            ip6 daddr ${fakeRange6} oifname != { ${fakeOutputInterfaces} } drop
+            ${lib.optionalString process.enabled ''
+              ${lib.optionalString config.services.tailscale.enable ''
+                oifname "${config.services.tailscale.interfaceName}" ip daddr 100.100.100.100 meta mark 0 meta l4proto { tcp, udp } th dport 53 return
+                oifname "${config.services.tailscale.interfaceName}" ip6 daddr fd7a:115c:a1e0::53 meta mark 0 meta l4proto { tcp, udp } th dport 53 return
+              ''}
+              # TCP SYN-ACK packets can carry no socket mark.
+              oifname != "lo" meta l4proto { tcp, udp } meta mark 0 ct direction original drop
+              oifname != "lo" meta l4proto { tcp, udp } meta mark 0 ct state { invalid, untracked } drop
+              meta mark & 0xffff0000 == ${toString process.directMark} meta mark != { ${
+                lib.concatMapStringsSep ", " toString (
+                  [ process.directMark ] ++ map (lane: lane.mark) process.lanes
+                )
+              } } oifname != "lo" drop
+              ${lib.concatMapStringsSep "\n" (lane: ''
+                meta mark ${toString lane.mark} oifname != { "lo", "${lane.interface}" } drop
+              '') process.lanes}
+            ''}
+            ip daddr ${splitDns} oifname != "lo" drop
+          }
+          chain forward {
+            type filter hook forward priority filter; policy accept;
+            ip daddr ${fakeRange} oifname != "${tun}" drop
+            ip6 daddr ${fakeRange6} oifname != "${tun}" drop
+          }
+        '';
+      };
+    };
+  };
 }
