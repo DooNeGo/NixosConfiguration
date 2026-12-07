@@ -1,5 +1,7 @@
-"""Tests for kinds/awg.py."""
+"""AWG data and DNS sockets must use the same tunnel binding."""
 
+import contextlib
+import io
 import tempfile
 import unittest
 from pathlib import Path
@@ -8,45 +10,44 @@ from kinds import awg
 
 
 class BuildTest(unittest.TestCase):
-    def build(self, addr_text):
+    def build(self, address="10.8.1.2", dns="10.8.1.1", override=""):
         with tempfile.TemporaryDirectory() as tmp:
-            addr = Path(tmp) / "address"
-            if addr_text is not None:
-                addr.write_text(addr_text)
-            env = {
-                "SING_BOX_AWG_INTERFACE": "awg0",
-                "SING_BOX_AWG_ADDR_FILE": str(addr),
-            }
-            return awg.build(env)
+            addr_file = Path(tmp) / "address"
+            dns_file = Path(tmp) / "dns"
+            if address is not None:
+                addr_file.write_text(address)
+            dns_file.write_text(dns)
+            return awg.build(
+                {
+                    "tag": "awg",
+                    "interface": "awg0",
+                    "address_file": str(addr_file),
+                    "dns_file": str(dns_file),
+                    "dns_server": override,
+                }
+            )
 
-    def test_binds_to_interface_and_address(self):
-        result = self.build("10.8.1.2\n")
-        out = result["outbound"]
-        self.assertEqual((out["type"], out["tag"]), ("direct", "proxy"))
-        self.assertEqual((out["bind_interface"], out["inet4_bind_address"]), ("awg0", "10.8.1.2"))
-        self.assertEqual(result["default_domain_resolver"], "dns-local")
+    def test_binds_data_and_dns_to_tunnel(self):
+        outbound, dns = self.build()
+        for socket in (outbound, dns):
+            self.assertEqual((socket["bind_interface"], socket["inet4_bind_address"]), ("awg0", "10.8.1.2"))
+        self.assertEqual(outbound["domain_resolver"]["server"], dns["tag"])
+        self.assertEqual(dns["server"], "10.8.1.1")
 
-    def test_tunnel_dns_uses_doh_via_proxy(self):
-        result = self.build("10.8.1.2")
-        out = result["outbound"]
-        self.assertEqual(out["domain_resolver"], {"server": "dns-tunnel", "strategy": "ipv4_only"})
-        self.assertEqual(
-            result["dns"]["servers"][0],
-            {
-                "type": "https",
-                "tag": "dns-tunnel",
-                "server": "1.1.1.1",
-                "tls": {"server_name": "cloudflare-dns.com"},
-                "detour": "proxy",
-            },
-        )
+    def test_override_takes_priority(self):
+        _, dns = self.build(override="10.8.1.53")
+        self.assertEqual(dns["server"], "10.8.1.53")
 
-    def test_refusals(self):
-        for text in (None, "not-an-address", "10.8.1"):
-            with self.subTest(text=text), self.assertRaises(SystemExit):
-                self.build(text)
-        with self.assertRaises(SystemExit):
-            awg.build({})
+    def test_absent_or_invalid_address_or_dns_keeps_the_block_outbound(self):
+        for address, dns in ((None, "10.8.1.1"), ("10.8.1", "10.8.1.1"), ("10.8.1.2", ""), ("10.8.1.2", "::1")):
+            with self.subTest(address=address, dns=dns):
+                self.assertIsNone(self.build(address, dns))
+
+    def test_invalid_dns_names_the_tunnel_on_stderr(self):
+        with contextlib.redirect_stderr(io.StringIO()) as stderr:
+            self.assertIsNone(self.build(dns=""))
+        self.assertIn("awg awg:", stderr.getvalue())
+        self.assertIn("dnsServer", stderr.getvalue())
 
 
 if __name__ == "__main__":

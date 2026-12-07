@@ -16,7 +16,7 @@
   home = {
     username = "openclaw-npm";
     homeDirectory = "/home/openclaw-npm";
-    stateVersion = "26.05";
+    stateVersion = "26.11";
 
     packages = with pkgs; [
       jq
@@ -43,6 +43,7 @@
       "$HOME/.local/bin"
       "${config.programs.claude-code.package}/bin"
       "${config.programs.codex.package}/bin"
+      "${pkgs.bubblewrap}/bin"
     ];
   };
 

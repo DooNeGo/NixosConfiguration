@@ -1,5 +1,8 @@
 {
-  boot.kernel.sysctl."net.ipv4.ip_forward" = true;
+  boot.kernel.sysctl = {
+    "net.ipv4.ip_forward" = true;
+    "net.ipv6.conf.all.forwarding" = true;
+  };
 
   networking = {
     useNetworkd = true;
@@ -17,7 +20,10 @@
 
     networks."10-lan" = {
       matchConfig.Name = "en*";
-      networkConfig.DHCP = "yes";
+      networkConfig = {
+        DHCP = "yes";
+        IPv6AcceptRA = true;
+      };
     };
   };
 }

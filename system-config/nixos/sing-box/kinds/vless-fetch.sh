@@ -1,17 +1,21 @@
 #!/usr/bin/env bash
-# Resolve SING_BOX_VLESS_CREDENTIAL_FILE (vless://, an Amnezia vpn:// xray string or https://) into SING_BOX_VLESS_KEY_FILE.
+# Resolve SING_BOX_VLESS_CREDENTIAL_FILE (vless:// or https://) into SING_BOX_VLESS_KEY_FILE.
 # Every curl carries --noproxy '*' to avoid a loop if a proxy is configured externally.
 set -euo pipefail
 
 CRED_FILE="${SING_BOX_VLESS_CREDENTIAL_FILE:?SING_BOX_VLESS_CREDENTIAL_FILE is not set}"
 KEY_FILE="${SING_BOX_VLESS_KEY_FILE:?SING_BOX_VLESS_KEY_FILE is not set}"
-DECODER="${SING_BOX_DECODE_VPN:?SING_BOX_DECODE_VPN is not set}"
 UA=v2rayNG/1.8.5
+case "${1:-}" in
+  -h|--help) echo "usage: sing-box-vless-fetch"; exit 0 ;;
+esac
+if (( $# != 0 )); then
+  echo "sing-box-vless-fetch: unexpected arguments; see --help" >&2
+  exit 2
+fi
 
 [ -r "$CRED_FILE" ] || { echo "vless-fetch: cannot read $CRED_FILE" >&2; exit 1; }
-decoded=$(python3 -I "$DECODER" xray --passthrough < "$CRED_FILE") \
-  || { echo "vless-fetch: cannot decode the vpn:// string" >&2; exit 1; }
-src=$(printf '%s\n' "$decoded" | grep -m1 -v '^[[:space:]]*$' | tr -d '[:space:]' || true)
+src=$(grep -m1 -v '^[[:space:]]*$' "$CRED_FILE" | tr -d '[:space:]' || true)
 
 # Extract the first vless:// line from a subscription body (base64 if needed).
 extract() {
@@ -26,38 +30,19 @@ case "$src" in
     link="$src"
     ;;
   https://*|http://*)
-    host=$(printf '%s' "$src" | sed -E 's#^[a-z]+://([^/:]+).*#\1#')
-    port=$(python3 -c 'import sys, urllib.parse; u = urllib.parse.urlsplit(sys.argv[1]); print(u.port or (443 if u.scheme == "https" else 80))' "$src")
-    # fetch() -- the --noproxy '*' on EVERY request is the loop guard.
+    # The --noproxy '*' on EVERY request is the loop guard.
     fetch() { curl -sfL --noproxy '*' -A "$UA" --max-time 30 "$@"; }
-    download() {
-      local ip response
-      if response=$(fetch "$src"); then
-        printf '%s\n' "$response"
-        return 0
-      fi
-      # DoH fallback: resolve A via 1.1.1.1 (talked to by IP; no DNS needed).
-      ip=$(curl -sfL --noproxy '*' -H 'accept: application/dns-json' --max-time 15 \
-            "https://1.1.1.1/dns-query?name=${host}&type=A" \
-          | sed -n 's/.*"data":"\([0-9.]*\)".*/\1/p' | head -1)
-      if [ -z "$ip" ]; then
-        echo "vless-fetch: DoH resolve failed" >&2
-        return 1
-      fi
-      echo "vless-fetch: DNS failed, using DoH fallback" >&2
-      fetch --resolve "${host}:${port}:${ip}" "$src"
-    }
-    attempts=1
-    if [ ! -s "$KEY_FILE" ]; then attempts=3; fi
-    until body=$(download); do
-      (( attempts > 1 )) || exit 1
-      attempts=$((attempts - 1))
-      sleep 5
-    done
+    # Without a stored key nothing else can deliver one, so retry for about ten seconds.
+    retry=()
+    if [ ! -s "$KEY_FILE" ]; then retry=(--retry 2 --retry-delay 5 --retry-all-errors); fi
+    if ! body=$(fetch "${retry[@]}" "$src"); then
+      echo "vless-fetch: first fetch failed, retrying with DoH name resolution" >&2
+      body=$(fetch "${retry[@]}" --doh-url https://1.1.1.1/dns-query "$src") || exit 1
+    fi
     link=$(extract "$body")
     ;;
   *)
-    echo "vless-fetch: $CRED_FILE is neither vless://, vpn:// (xray) nor http(s):// -- refusing" >&2
+    echo "vless-fetch: $CRED_FILE is neither vless:// nor http(s):// -- refusing" >&2
     exit 1
     ;;
 esac
@@ -67,10 +52,28 @@ if [ -z "$link" ]; then
   exit 1
 fi
 
-printf '%s\n' "$link" | python3 -I "${SING_BOX_VLESS_PARSER:?SING_BOX_VLESS_PARSER is not set}" \
-  || { echo "vless-fetch: invalid or unsupported VLESS link" >&2; exit 1; }
-
 umask 077
+check_dir=$(mktemp -d)
+trap 'rm -rf -- "$check_dir"' EXIT
+printf '%s\n' "$link" > "$check_dir/key"
+if ! python3 -B "${SING_BOX_GENERATOR:?SING_BOX_GENERATOR is not set}" \
+     --candidate "$check_dir/key" --output "$check_dir/config.json" >/dev/null 2>&1; then
+  echo "vless-fetch: cannot generate the candidate VLESS configuration" >&2
+  exit 1
+fi
+
+check=(sing-box -D "$check_dir" -c "$check_dir/config.json" check)
+if (( EUID == 0 )); then
+  chgrp sing-box "$check_dir" "$check_dir/config.json"
+  chmod 0710 "$check_dir"
+  chmod 0640 "$check_dir/config.json"
+  check=(setpriv --reuid=sing-box --regid=sing-box --clear-groups --no-new-privs "${check[@]}")
+fi
+if ! "${check[@]}" >/dev/null 2>&1; then
+  echo "vless-fetch: sing-box rejected the candidate VLESS configuration" >&2
+  exit 1
+fi
+
 printf '%s\n' "$link" > "${KEY_FILE}.tmp"
 if cmp -s "${KEY_FILE}.tmp" "$KEY_FILE"; then
   rm "${KEY_FILE}.tmp"

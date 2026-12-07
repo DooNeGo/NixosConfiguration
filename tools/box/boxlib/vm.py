@@ -124,6 +124,8 @@ class VmInstance(Instance):
             "-i",
             str(self.key),
             "-o",
+            "IdentityAgent=none",
+            "-o",
             "IdentitiesOnly=yes",
             "-o",
             "BatchMode=yes",

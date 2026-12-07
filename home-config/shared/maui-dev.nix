@@ -8,7 +8,7 @@ let
     platformVersions = [
       "29"
       "33"
-      "37"
+      "37.0"
     ];
     buildToolsVersions = [ "latest" ];
     abiVersions = [ "x86_64" ];

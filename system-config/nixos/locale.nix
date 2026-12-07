@@ -1,5 +1,5 @@
 {
-  time.timeZone = "Europe/Minsk";
+  time.timeZone = "Europe/Vilnius";
 
   i18n = {
     defaultLocale = "en_US.UTF-8";

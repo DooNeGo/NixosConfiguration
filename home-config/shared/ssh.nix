@@ -1,20 +1,9 @@
 { pkgs, lib, ... }:
 
-let
-  gitHost = "gitlab.credits.com";
-  proxyPort = 2081;
-in
 {
   programs.ssh = {
     enable = true;
     enableDefaultConfig = false;
-    settings = {
-      ${gitHost} = {
-        host = gitHost;
-        user = "git";
-        proxyCommand = "${pkgs.libressl.nc}/bin/nc -X connect -x 127.0.0.1:${toString proxyPort} %h %p";
-      };
-    };
   };
 
   home = {

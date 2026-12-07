@@ -1,0 +1,87 @@
+--- a/protocol/tailscale/dns_transport.go
++++ b/protocol/tailscale/dns_transport.go
+@@ -183,33 +183,53 @@
+ func (t *DNSTransport) createResolver(resolverScope *adapter.Scope, directDialer func() N.Dialer, resolver *dnstype.Resolver) (adapter.DNSTransport, error) {
+ 	serverURL, parseURLErr := url.Parse(resolver.Addr)
+ 	isHTTPScheme := parseURLErr == nil && (serverURL.Scheme == "http" || serverURL.Scheme == "https")
++	serverAddr := M.ParseSocksaddr(resolver.Addr)
++	if isHTTPScheme {
++		serverAddr = M.ParseSocksaddrHostPortStr(serverURL.Hostname(), serverURL.Port())
++	}
++	if !serverAddr.IsValid() {
++		if parseURLErr != nil {
++			return nil, E.Cause(parseURLErr, "parse resolver address")
++		}
++		return nil, E.New("invalid resolver address: ", resolver.Addr)
++	}
++	serverName := serverAddr.AddrString()
++
+ 	var myDialer N.Dialer
+-	if isHTTPScheme && serverURL.Scheme == "http" {
++	switch {
++	case t.endpoint.exitNode != "":
++		// A configured exit must carry resolver packets even before its routes appear.
+ 		myDialer = t.endpoint
+-	} else {
+-		myDialer = directDialer()
+-	}
+-	if len(resolver.BootstrapResolution) > 0 {
+-		bootstrapTransport := transport.NewUDPRaw(t.logger, t.TransportAdapter, myDialer, M.SocksaddrFrom(resolver.BootstrapResolution[0], 53))
+-		err := bootstrapTransport.Start(adapter.StartStateStart, resolverScope)
+-		if err != nil {
+-			return nil, err
++		if serverAddr.IsDomain() {
++			if len(resolver.BootstrapResolution) == 0 {
++				return nil, E.New("exit node DNS resolver requires a bootstrap address: ", serverAddr)
++			}
++			serverAddr = M.SocksaddrFrom(resolver.BootstrapResolution[0], serverAddr.Port)
++		}
++	default:
++		if isHTTPScheme && serverURL.Scheme == "http" {
++			myDialer = t.endpoint
++		} else {
++			myDialer = directDialer()
++		}
++		if len(resolver.BootstrapResolution) > 0 {
++			bootstrapTransport := transport.NewUDPRaw(t.logger, t.TransportAdapter, myDialer, M.SocksaddrFrom(resolver.BootstrapResolution[0], 53))
++			err := bootstrapTransport.Start(adapter.StartStateStart, resolverScope)
++			if err != nil {
++				return nil, err
++			}
++			myDialer = dialer.NewResolveDialer(t.ctx, myDialer, false, "", adapter.DNSQueryOptions{Transport: bootstrapTransport}, 0)
++		} else {
++			myDialer = dialer.NewResolveDialer(t.ctx, myDialer, false, "", t.endpoint.queryOptions, 0)
+ 		}
+-		myDialer = dialer.NewResolveDialer(t.ctx, myDialer, false, "", adapter.DNSQueryOptions{Transport: bootstrapTransport}, 0)
+-	} else {
+-		myDialer = dialer.NewResolveDialer(t.ctx, myDialer, false, "", t.endpoint.queryOptions, 0)
+ 	}
+ 	if isHTTPScheme {
+-		if serverURL.Hostname() == "" {
+-			return nil, E.New("missing host in resolver address: ", resolver.Addr)
+-		}
+-		serverAddr := M.ParseSocksaddrHostPortStr(serverURL.Hostname(), serverURL.Port())
+ 		switch serverURL.Scheme {
+ 		case "https":
+ 			if serverAddr.Port == 0 {
+ 				serverAddr.Port = 443
+ 			}
+-			tlsConfig, err := tls.NewClient(t.ctx, t.logger, serverAddr.AddrString(), option.OutboundTLSOptions{
++			tlsConfig, err := tls.NewClient(t.ctx, t.logger, serverName, option.OutboundTLSOptions{
+ 				Enabled: true,
+ 				ALPN:    []string{http2.NextProtoTLS, "http/1.1"},
+ 			})
+@@ -234,13 +254,6 @@
+ 			return httpTransport, nil
+ 		}
+ 	}
+-	serverAddr := M.ParseSocksaddr(resolver.Addr)
+-	if !serverAddr.IsValid() {
+-		if parseURLErr != nil {
+-			return nil, E.Cause(parseURLErr, "parse resolver address")
+-		}
+-		return nil, E.New("invalid resolver address: ", resolver.Addr)
+-	}
+ 	if serverAddr.Port == 0 {
+ 		serverAddr.Port = 53
+ 	}
