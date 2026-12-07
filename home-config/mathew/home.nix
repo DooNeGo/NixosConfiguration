@@ -52,7 +52,7 @@ in
   home = {
     username = "mathew";
     homeDirectory = "/home/mathew";
-    stateVersion = "26.05";
+    stateVersion = "26.11";
     packages = with pkgs; [
       telegram-desktop
       freerdp
@@ -83,6 +83,7 @@ in
       flatpak
       qbittorrent
       postman
+      protonup-qt
     ];
   };
 

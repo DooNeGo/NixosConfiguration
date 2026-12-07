@@ -12,7 +12,7 @@
 #   theme-mode daemon               follows the sun: at every sunrise and sunset applies the mode of the sun
 #
 # THEME_PALETTES: the palettes of every wallpaper (<wallpaper>/<mode>/<file>); THEME_STATE: the directory the consumers
-# read; THEME_LAT and THEME_LON: sunwait coordinates (53.9N, 27.56E); THEME_ICONS_DARK and THEME_ICONS_LIGHT: the icon
+# read; THEME_LAT and THEME_LON: sunwait coordinates; THEME_ICONS_DARK and THEME_ICONS_LIGHT: the icon
 # theme of each mode (the monochrome one is made for a dark background); THEME_SUNWAIT: sunwait, if it is not on PATH.
 state=$THEME_STATE
 sunwait=${THEME_SUNWAIT:-sunwait}
