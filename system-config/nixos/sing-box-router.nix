@@ -37,14 +37,14 @@
     tailnet-exit = {
       type = "tailscale";
       domainSuffixes = [
-        #"telegram.org"
-        #"t.me"
-        #"discord.com"
-        #"discord.gg"
-        #"ip-api.com"
+        "claude.ai"
+        "claide.com"
+        "anthropic.com"
+        "claudeusercontent.com"
       ];
       processNames = [
         "chrome"
+        "claude"
       ];
       hostname = "nixos-sing-box";
       stateDirectory = "tailscale-router";
