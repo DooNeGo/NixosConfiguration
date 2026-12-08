@@ -19,8 +19,8 @@
         "swagger.io"
         "bing.com"
         "microsoft.com"
-        "whereami.com"
       ];
+      processNames = [ "codex" ];
       configFile = config.age.secrets.awg-main.path;
       credentialSource = config.age.secrets.awg-main.file;
     };
@@ -37,14 +37,13 @@
     tailnet-exit = {
       type = "tailscale";
       domainSuffixes = [
-        "telegram.org"
-        "t.me"
-        "discord.com"
-        "discord.gg"
+        #"telegram.org"
+        #"t.me"
+        #"discord.com"
+        #"discord.gg"
         #"ip-api.com"
       ];
       processNames = [
-        "firefox"
         "chrome"
       ];
       hostname = "nixos-sing-box";
