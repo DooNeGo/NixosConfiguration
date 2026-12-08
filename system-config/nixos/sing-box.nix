@@ -92,7 +92,20 @@ let
   );
   domains = map (rule: rule.suffix) domainRules;
   tun = "sbtun-router";
-  tunAddress = "172.19.0.1/30";
+  tunAddresses = [
+    "172.19.0.1/30"
+    "fd65::1/126"
+  ];
+  # The policy rule needs the subnets of these addresses; deriving them keeps the two in step.
+  tunSubnet =
+    address:
+    let
+      subnet = builtins.replaceStrings [ ".1/" "::1/" ] [ ".0/" "::/" ] address;
+    in
+    if subnet == address then
+      throw "sing-box.nix: a TUN address must be host 1 of its subnet"
+    else
+      subnet;
   splitDnsLink = "sbdns-router";
   splitDns = "172.19.0.5";
   splitDnsPort = 5354;
@@ -114,6 +127,7 @@ let
     fakeRange
     fakeRange6
   ];
+  tunRanges = fakeRanges ++ map tunSubnet tunAddresses;
   fakeTable = 51821;
   octet = "(25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])";
   ipv4 = "(${octet}\\.){3}${octet}";
@@ -295,10 +309,7 @@ in
               type = "tun";
               tag = "tun-in";
               interface_name = tun;
-              address = [
-                tunAddress
-                "fd65::1/126"
-              ];
+              address = tunAddresses;
               auto_route = false;
             }
             {
@@ -512,13 +523,15 @@ in
             routes = map (range: {
               Destination = range;
               Table = fakeTable;
-            }) fakeRanges;
-            # The destination-specific rule has to precede Tailscale's 5210–5270 rules.
+            }) tunRanges;
+            # These rules have to precede Tailscale's 5210–5270 rules. The TUN subnets are among them because the system
+            # stack hands each connection back to the kernel from them, and the IPv6 reverse path check does not follow
+            # the throw routes Tailscale puts there.
             routingPolicyRules = map (range: {
               To = range;
               Table = fakeTable;
               Priority = 5200;
-            }) fakeRanges;
+            }) tunRanges;
           };
           # Resolved drops a link's DNS scope when sing-box stops and its TUN loses carrier.
           "40-${splitDnsLink}" = {
