@@ -8,7 +8,7 @@ rec {
     allowUnfree = true;
     android_sdk.accept_license = true;
     permittedInsecurePackages = [
-      "rider-2026.2.4.1"
+      "rider-2026.3.1"
     ];
   };
 
