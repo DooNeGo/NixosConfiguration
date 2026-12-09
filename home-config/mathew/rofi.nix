@@ -19,11 +19,22 @@ let
     ];
     text = builtins.readFile ./clipboard-pick.sh;
   };
+  viaPick = pkgs.writeShellApplication {
+    name = "via-pick";
+    runtimeInputs = with pkgs; [
+      libnotify
+      rofi
+    ];
+    text = builtins.readFile ./via-pick.sh;
+  };
 in
 {
-  home.packages = [ clipboardPick ];
+  home.packages = [
+    clipboardPick
+    viaPick
+  ];
 
-  # The launcher (SUPER+E) and the clipboard history (SUPER+V). The colours come from the wallpaper palette.
+  # The launcher (SUPER+E), the launcher in a chosen tunnel (SUPER+SHIFT+E) and the clipboard history (SUPER+V). The colours come from the wallpaper palette.
   programs.rofi = {
     enable = true;
     theme = "${theme}";
