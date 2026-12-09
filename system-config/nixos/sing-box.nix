@@ -18,6 +18,12 @@ let
       lane:
       lib.nameValuePair "40-${lane.interface}" {
         matchConfig.Name = lane.interface;
+        # Without an address of its own in each family, the kernel drops the lane's routes when sing-box removes
+        # its TUN addresses on a stop, and a routed process loses IPv4 until networkd reconfigures the link.
+        address = [
+          "172.20.${toString lane.index}.6/32"
+          "fd67:${toString lane.index}::6/128"
+        ];
         networkConfig.ConfigureWithoutCarrier = true;
         linkConfig.RequiredForOnline = "no";
         routes =
@@ -29,7 +35,17 @@ let
             [
               "0.0.0.0/0"
               "::/0"
-            ];
+            ]
+          ++
+            map
+              (address: {
+                Destination = tunSubnet address;
+                Table = fakeTable;
+              })
+              [
+                lane.address4
+                lane.address6
+              ];
         routingPolicyRules =
           map
             (Family: {
@@ -41,7 +57,19 @@ let
             [
               "ipv4"
               "ipv6"
-            ];
+            ]
+          # The system stack hands each connection back to the kernel from the lane address, like the router TUN.
+          ++
+            map
+              (address: {
+                To = tunSubnet address;
+                Table = fakeTable;
+                Priority = 5200;
+              })
+              [
+                lane.address4
+                lane.address6
+              ];
       }
     ) process.lanes
   );
@@ -129,6 +157,12 @@ let
   ];
   tunRanges = fakeRanges ++ map tunSubnet tunAddresses;
   fakeTable = 51821;
+  tailnet4 = "100.64.0.0/10";
+  tailnet6 = "fd7a:115c:a1e0::/48";
+  tailnetRanges = [
+    tailnet4
+    tailnet6
+  ];
   octet = "(25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])";
   ipv4 = "(${octet}\\.){3}${octet}";
   ipAddress = lib.types.addCheck lib.types.str (
@@ -328,7 +362,6 @@ in
               lane.address6
             ];
             auto_route = false;
-            stack = "gvisor";
           }) process.lanes;
           outbounds = [
             {
@@ -527,11 +560,20 @@ in
             # These rules have to precede Tailscale's 5210–5270 rules. The TUN subnets are among them because the system
             # stack hands each connection back to the kernel from them, and the IPv6 reverse path check does not follow
             # the throw routes Tailscale puts there.
-            routingPolicyRules = map (range: {
-              To = range;
-              Table = fakeTable;
-              Priority = 5200;
-            }) tunRanges;
+            routingPolicyRules =
+              map (range: {
+                To = range;
+                Table = fakeTable;
+                Priority = 5200;
+              }) tunRanges
+              ++ lib.optionals (process.enabled && config.services.tailscale.enable) (
+                map (range: {
+                  To = range;
+                  # Table 52 is Tailscale's own; it holds no default route, so other destinations fall through.
+                  Table = 52;
+                  Priority = 5090;
+                }) tailnetRanges
+              );
           };
           # Resolved drops a link's DNS scope when sing-box stops and its TUN loses carrier.
           "40-${splitDnsLink}" = {
@@ -634,6 +676,10 @@ in
                   [ process.directMark ] ++ map (lane: lane.mark) process.lanes
                 )
               } } oifname != "lo" drop
+              ${lib.optionalString config.services.tailscale.enable ''
+                oifname "${config.services.tailscale.interfaceName}" ip daddr ${tailnet4} return
+                oifname "${config.services.tailscale.interfaceName}" ip6 daddr ${tailnet6} return
+              ''}
               ${lib.concatMapStringsSep "\n" (lane: ''
                 meta mark ${toString lane.mark} oifname != { "lo", "${lane.interface}" } drop
               '') process.lanes}

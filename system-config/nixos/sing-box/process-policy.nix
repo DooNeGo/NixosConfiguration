@@ -8,7 +8,7 @@ let
   activeTags = lib.filter (tag: tunnels.${tag}.processNames != [ ]) tags;
   lanes = lib.filter (lane: builtins.elem lane.tag activeTags) (
     lib.imap1 (index: tag: {
-      inherit tag;
+      inherit tag index;
       interface = "sbproc${toString index}";
       mark = directMark + index;
       table = 51830 + index;
