@@ -145,7 +145,7 @@ let
     "${bootstrapNsswitch}:/etc/nsswitch.conf"
     "/run/systemd/resolve/resolv.conf:/etc/resolv.conf"
   ];
-  bootstrapNetwork = lib.mkIf process.enabled {
+  bootstrapNetwork = {
     BindReadOnlyPaths = bootstrapResolver;
     InaccessiblePaths = [ "-/run/nscd/socket" ];
   };
@@ -308,10 +308,11 @@ in
   };
 
   config = {
+    environment.systemPackages = [ process.via ];
     assertions = [
       {
         assertion = process.uniqueNames;
-        message = "sing-box-router processNames must be unique.";
+        message = "sing-box-router processNames must be unique and must not be via-<tunnel>.";
       }
       {
         assertion = cfg.tunnels != { };
@@ -335,7 +336,7 @@ in
 
     services = {
       resolved.enable = true;
-      dnsmasq = lib.mkIf process.enabled {
+      dnsmasq = {
         enable = true;
         resolveLocalQueries = false;
         settings = {
@@ -419,13 +420,15 @@ in
                 inet6_range = fakeRange6;
               }
             ]
-            ++ lib.optional process.enabled {
-              type = "udp";
-              tag = "dns-direct";
-              server = "127.0.0.1";
-              server_port = uplinkDnsPort;
-              bind_interface = "lo";
-            }
+            ++ [
+              {
+                type = "udp";
+                tag = "dns-direct";
+                server = "127.0.0.1";
+                server_port = uplinkDnsPort;
+                bind_interface = "lo";
+              }
+            ]
             ++ lib.mapAttrsToList (
               tag: tunnel:
               {
@@ -448,18 +451,15 @@ in
             ) exitTunnels;
             final = "dns-local";
             rules = [
-              (
-                {
-                  inbound = [ "split-dns" ];
-                  query_type = [
-                    "A"
-                    "AAAA"
-                  ];
-                  action = "route";
-                  server = "dns-fakeip";
-                }
-                // lib.optionalAttrs (!process.enabled) { domain_suffix = domains; }
-              )
+              {
+                inbound = [ "split-dns" ];
+                query_type = [
+                  "A"
+                  "AAAA"
+                ];
+                action = "route";
+                server = "dns-fakeip";
+              }
             ]
             ++ tunnelDataRules
             ++ [
@@ -470,7 +470,7 @@ in
                 rcode = "NOERROR";
               }
             ]
-            ++ lib.optionals process.enabled [
+            ++ [
               {
                 inbound = [ "split-dns" ];
                 # Real address hints would bypass Fake-IP during connection setup.
@@ -497,7 +497,7 @@ in
             ];
           };
           route = {
-            default_domain_resolver = if process.enabled then "dns-direct" else "dns-local";
+            default_domain_resolver = "dns-direct";
             final = "direct";
             rules =
               lib.optional (exitTunnels != { }) {
@@ -512,30 +512,20 @@ in
               ]
               ++ lib.concatMap ({ tag, suffix }: routeVia { domain_suffix = [ suffix ]; } tag) domainRules
               ++ lib.concatMap (lane: routeVia { inbound = [ "process-${lane.tag}" ]; } lane.tag) process.lanes
-              ++ (
-                if process.enabled then
-                  [
-                    # An ICMP flow to a Fake-IP name needs its addresses before it can leave directly.
-                    {
-                      inbound = [ "tun-in" ];
-                      network = [ "icmp" ];
-                      action = "resolve";
-                      server = "dns-direct";
-                    }
-                    {
-                      inbound = [ "tun-in" ];
-                      action = "route";
-                      outbound = "direct";
-                    }
-                  ]
-                else
-                  [
-                    {
-                      inbound = [ "tun-in" ];
-                      action = "reject";
-                    }
-                  ]
-              );
+              ++ [
+                # An ICMP flow to a Fake-IP name needs its addresses before it can leave directly.
+                {
+                  inbound = [ "tun-in" ];
+                  network = [ "icmp" ];
+                  action = "resolve";
+                  server = "dns-direct";
+                }
+                {
+                  inbound = [ "tun-in" ];
+                  action = "route";
+                  outbound = "direct";
+                }
+              ];
           };
           experimental.cache_file = {
             enabled = true;
@@ -603,7 +593,7 @@ in
                 Table = fakeTable;
                 Priority = 5200;
               }) tunRanges
-              ++ lib.optionals (process.enabled && config.services.tailscale.enable) (
+              ++ lib.optionals config.services.tailscale.enable (
                 map (range: {
                   To = range;
                   # Table 52 is Tailscale's own; it holds no default route, so other destinations fall through.
@@ -617,7 +607,7 @@ in
             matchConfig.Name = splitDnsLink;
             address = [ "${splitDns}/32" ];
             dns = [ "${splitDns}:${toString splitDnsPort}" ];
-            domains = map (domain: "~${domain}") domains ++ lib.optional process.enabled "~.";
+            domains = map (domain: "~${domain}") domains ++ [ "~." ];
             networkConfig.DNSDefaultRoute = false;
             linkConfig.RequiredForOnline = "no";
           };
@@ -632,14 +622,14 @@ in
           serviceConfig = bootstrapNetwork;
         }))
         {
-          sing-box-process-policy = lib.mkIf process.enabled process.service;
+          sing-box-process-policy = process.service;
           sing-box = {
             after = [
               "systemd-networkd.service"
               "systemd-resolved.service"
             ]
             ++ map (unit: "${unit}.service") (lib.concatMap (kind: kind.units) awgKinds)
-            ++ lib.optionals process.enabled [
+            ++ [
               "dnsmasq.service"
               "sing-box-process-policy.service"
             ];
@@ -648,7 +638,7 @@ in
               "systemd-resolved.service"
             ]
             ++ map (unit: "${unit}.service") (lib.concatMap (kind: kind.units) awgKinds)
-            ++ lib.optionals process.enabled [
+            ++ [
               "dnsmasq.service"
               "sing-box-process-policy.service"
             ];
@@ -700,7 +690,6 @@ in
             type filter hook output priority filter; policy accept;
             ip daddr ${fakeRange} oifname != { ${fakeOutputInterfaces} } drop
             ip6 daddr ${fakeRange6} oifname != { ${fakeOutputInterfaces} } drop
-            ${lib.optionalString process.enabled ''
               ${lib.optionalString config.services.tailscale.enable ''
                 oifname "${config.services.tailscale.interfaceName}" ip daddr 100.100.100.100 meta mark 0 meta l4proto { tcp, udp } th dport 53 return
                 oifname "${config.services.tailscale.interfaceName}" ip6 daddr fd7a:115c:a1e0::53 meta mark 0 meta l4proto { tcp, udp } th dport 53 return
@@ -720,7 +709,6 @@ in
               ${lib.concatMapStringsSep "\n" (lane: ''
                 meta mark ${toString lane.mark} oifname != { "lo", "${lane.interface}" } drop
               '') process.lanes}
-            ''}
             ip daddr ${splitDns} oifname != "lo" drop
           }
           chain forward {

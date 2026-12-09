@@ -1,0 +1,11 @@
+#compdef via
+local skip=1
+[[ $words[2] == -- ]] && skip=2
+if (( CURRENT == skip + 1 )); then
+  compadd -- ${(f)"$(_call_program tunnels via --list)"}
+  (( skip == 1 )) && compadd -- --list --help
+else
+  shift $(( skip + 1 )) words
+  (( CURRENT -= skip + 1 ))
+  _normal
+fi
