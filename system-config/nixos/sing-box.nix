@@ -187,7 +187,6 @@ let
       // {
         action = "resolve";
         server = "dns-${tag}";
-        disable_cache = true;
       }
     )
     ++ [
@@ -199,6 +198,34 @@ let
         }
       )
     ];
+  # TXT, MX and SRV carry data a Fake-IP cannot stand for, so a name of a tunnel asks that tunnel's DNS. A tunnel without
+  # a DNS server of its own (VLESS resolves on its server) answers them empty; the generator does the same for an AWG
+  # tunnel that has no profile yet.
+  hasTunnelDns = tag: cfg.tunnels.${tag}.type == "amneziawg" || exitTunnels ? ${tag};
+  tunnelDataRules = map (
+    { tag, suffix }:
+    {
+      inbound = [ "split-dns" ];
+      domain_suffix = [ suffix ];
+      query_type = [
+        "TXT"
+        "MX"
+        "SRV"
+      ];
+    }
+    // (
+      if hasTunnelDns tag then
+        {
+          action = "route";
+          server = "dns-${tag}";
+        }
+      else
+        {
+          action = "predefined";
+          rcode = "NOERROR";
+        }
+    )
+  ) domainRules;
   generator = pkgs.runCommand "sing-box-generator" { } ''
     install -D ${./sing-box/generate-config.py} "$out/generate-config.py"
     install -D ${./sing-box/kinds/awg.py} "$out/kinds/awg.py"
@@ -224,7 +251,7 @@ in
     description = "Named tunnel configurations and their domain suffixes.";
     type = lib.types.attrsOf (
       lib.types.submodule (
-        { name, config, ... }: {
+        { name, ... }: {
           options = {
             type = lib.mkOption {
               type = lib.types.enum [
@@ -270,9 +297,7 @@ in
               description = "Remote Tailscale exit node hostname or address.";
             };
             dnsServer = lib.mkOption {
-              type = lib.types.nullOr (
-                if config.type == "amneziawg" then lib.types.strMatching ipv4 else ipAddress
-              );
+              type = lib.types.nullOr ipAddress;
               default = null;
               description = "Override the tunnel's native DNS with this resolver IP.";
             };
@@ -435,6 +460,9 @@ in
                 }
                 // lib.optionalAttrs (!process.enabled) { domain_suffix = domains; }
               )
+            ]
+            ++ tunnelDataRules
+            ++ [
               {
                 inbound = [ "split-dns" ];
                 domain_suffix = domains;
@@ -484,21 +512,30 @@ in
               ]
               ++ lib.concatMap ({ tag, suffix }: routeVia { domain_suffix = [ suffix ]; } tag) domainRules
               ++ lib.concatMap (lane: routeVia { inbound = [ "process-${lane.tag}" ]; } lane.tag) process.lanes
-              ++ [
-                (
-                  if process.enabled then
+              ++ (
+                if process.enabled then
+                  [
+                    # An ICMP flow to a Fake-IP name needs its addresses before it can leave directly.
+                    {
+                      inbound = [ "tun-in" ];
+                      network = [ "icmp" ];
+                      action = "resolve";
+                      server = "dns-direct";
+                    }
                     {
                       inbound = [ "tun-in" ];
                       action = "route";
                       outbound = "direct";
                     }
-                  else
+                  ]
+                else
+                  [
                     {
                       inbound = [ "tun-in" ];
                       action = "reject";
                     }
-                )
-              ];
+                  ]
+              );
           };
           experimental.cache_file = {
             enabled = true;
