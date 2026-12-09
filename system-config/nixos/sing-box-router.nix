@@ -1,9 +1,9 @@
-{ config, ... }:
+{ config, lib, ... }:
 {
   imports = [ ./sing-box.nix ];
 
   # TEMP: debug prints the Tailscale login URL of the embedded node; remove after logging in.
-  #services.sing-box.settings.log.level = lib.mkForce "debug";
+  services.sing-box.settings.log.level = lib.mkForce "debug";
 
   services.sing-box-router.tunnels = {
     awg = {
@@ -22,11 +22,7 @@
         "protondb.com"
         "protondb.pages.dev"
       ];
-      processNames = [
-        "codex"
-        "chrome"
-        #"firefox"
-      ];
+      processNames = [ "codex" ];
       configFile = config.age.secrets.awg-main.path;
       credentialSource = config.age.secrets.awg-main.file;
     };
@@ -50,6 +46,7 @@
       ];
       processNames = [
         "claude"
+        #"firefox"
       ];
       hostname = "nixos-sing-box";
       stateDirectory = "tailscale-router";
