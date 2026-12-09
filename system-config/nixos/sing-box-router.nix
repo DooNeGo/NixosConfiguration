@@ -1,9 +1,9 @@
-{ config, lib, ... }:
+{ config, ... }:
 {
   imports = [ ./sing-box.nix ];
 
   # TEMP: debug prints the Tailscale login URL of the embedded node; remove after logging in.
-  services.sing-box.settings.log.level = lib.mkForce "debug";
+  #services.sing-box.settings.log.level = lib.mkForce "debug";
 
   services.sing-box-router.tunnels = {
     awg = {
