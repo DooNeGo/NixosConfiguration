@@ -21,7 +21,7 @@ class ResolveCredentialTest(unittest.TestCase):
         config.write_text(
             json.dumps(
                 {
-                    "dns": {"servers": [{"type": "local", "tag": "dns-local"}]},
+                    "dns": {"servers": [{"type": "local", "tag": "dns-local"}], "rules": []},
                     "outbounds": [
                         {"type": "block", "tag": "awg"},
                         {"type": "block", "tag": "credits"},
@@ -29,6 +29,7 @@ class ResolveCredentialTest(unittest.TestCase):
                     "route": {
                         "default_domain_resolver": "dns-local",
                         "final": "credits",
+                        "rules": [],
                     },
                 }
             )

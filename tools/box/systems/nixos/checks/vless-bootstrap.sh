@@ -24,6 +24,10 @@ test "$(stat -c %a /run/sing-box/config.json)" = 600
 jq -e '.outbounds[] | select(.tag == "credits" and .type == "block")' /run/sing-box/config.json >/dev/null
 jq -e '.dns.servers[] | select(.tag == "dns-tailnet-exit" and .type == "tailscale"
   and .endpoint == "tailnet-exit" and .accept_default_resolvers)' /run/sing-box/config.json >/dev/null
+# Direct ICMP to a Fake-IP name needs a resolve before the route to direct.
+jq -e '.route.rules | (map(.action == "resolve" and .network == ["icmp"] and .inbound == ["tun-in"]) | index(true)) as $resolve
+  | (map(.action == "route" and .outbound == "direct" and .inbound == ["tun-in"]) | index(true)) as $direct
+  | $resolve != null and $direct != null and $resolve < $direct' /run/sing-box/config.json >/dev/null
 
 cat > "$tmp/server.json" <<'JSON'
 {

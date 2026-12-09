@@ -1,4 +1,7 @@
 { config, ... }:
+let
+  awgUnit = config.systemd.services.wg-quick-awg0;
+in
 {
   services.sing-box-router.tunnels.awg.processNames = [
     "router-probe"
@@ -6,11 +9,13 @@
     "router-script.sh"
     "router-tool"
   ];
-  environment.etc."sing-box/box-process-probe".text = "router-probe\n";
-  # The check runs the profile preparation the real wg-quick unit would run, which the box disables.
-  environment.etc."sing-box/awg-prepare.awk".text = builtins.readFile (
-    builtins.head (
-      builtins.match ".*(/nix/store/[^ ]*-awg-prepare.awk).*" config.systemd.services.wg-quick-awg0.preStart
-    )
-  );
+  environment.etc = {
+    "sing-box/box-process-probe".text = "router-probe\n";
+    # The checks run the profile preparation and the policy rules the real wg-quick unit runs, which the box disables.
+    "sing-box/awg-prepare.py".text = builtins.readFile (
+      builtins.head (builtins.match ".*(/nix/store/[^ ]*-awg-prepare.py).*" awgUnit.preStart)
+    );
+    "sing-box/awg-post-start".text = awgUnit.postStart;
+    "sing-box/awg-post-stop".text = awgUnit.postStop;
+  };
 }
