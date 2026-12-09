@@ -58,6 +58,7 @@ The prompt (`zsh-theme.nix`, starship, `mathew` only: `shared/zsh.nix` is also i
 | `SUPER+wheel` | next or previous workspace |
 | `Print`, `SHIFT+Print`, `CTRL+Print` | `hyprshot` region, window, output (file in `~/Pictures/Screenshots` and clipboard) |
 | `SUPER+SHIFT+C` | `hyprpicker -a` |
+| `SUPER+SHIFT+E` | `via-pick`: choose a sing-box tunnel in `rofi -dmenu`, then the drun launcher opens inside it (`docs/sing-box-tunnels.md`, `via`) |
 | `SUPER+V` | clipboard history (`clipboard-pick`): `cliphist` list in `rofi -dmenu`, the choice goes to the clipboard and is pasted with `wtype` (`CTRL+SHIFT+V` in a terminal, `CTRL+V` elsewhere; the terminal classes are listed in `clipboard-pick.sh`) |
 | `SUPER+L` | `hyprlock` (not started again while one runs) |
 
