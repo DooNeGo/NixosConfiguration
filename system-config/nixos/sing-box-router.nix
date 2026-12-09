@@ -19,8 +19,14 @@
         "swagger.io"
         "bing.com"
         "microsoft.com"
+        "protondb.com"
+        "protondb.pages.dev"
       ];
-      processNames = [ "codex" ];
+      processNames = [
+        "codex"
+        "chrome"
+        #"firefox"
+      ];
       configFile = config.age.secrets.awg-main.path;
       credentialSource = config.age.secrets.awg-main.file;
     };
@@ -43,7 +49,6 @@
         "claudeusercontent.com"
       ];
       processNames = [
-        "chrome"
         "claude"
       ];
       hostname = "nixos-sing-box";
