@@ -51,6 +51,20 @@ tailscale ping --c 1 --timeout 2s "$ip2" >/dev/null
 resolvectl domain tailscale0 | grep -q tailnet.test
 test "$(getent ahostsv4 box2.tailnet.test | awk 'NR == 1 { print $1 }')" = "$ip2"
 ip -4 route get "$ip2" | grep -qw tailscale0
+# A routed process (the AWG lane mark) still reaches the tailnet directly; every other destination takes its lane.
+ip -4 route get "$ip2" mark "$((0x01450001))" | grep -qw tailscale0
+ip -4 route get 192.0.2.1 mark "$((0x01450001))" | grep -qw sbproc1
+# The guard lets the routed packet leave on tailscale0: a dropped packet fails connect() at once with EPERM.
+if [ -r /etc/sing-box/box-process-probe ]; then
+  read -r probe < /etc/sing-box/box-process-probe
+  probe_dir=$(mktemp -d)
+  cp "$(readlink -f "$(command -v python3)")" "$probe_dir/$probe"
+  "$probe_dir/$probe" -c "import errno, socket, sys
+s = socket.socket()
+s.settimeout(2)
+sys.exit(1 if s.connect_ex(('$ip2', 22)) == errno.EPERM else 0)"
+  rm -rf -- "$probe_dir"
+fi
 
 # Inbound: sshd answers the other node; it is a child of PID 1 and its reply leaves on tailscale0.
 banner=$(ip netns exec ts2 python3 -c "import socket; print(socket.create_connection(('$ip1', 22), timeout=6).recv(4).decode())")
