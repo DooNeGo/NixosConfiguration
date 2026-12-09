@@ -7,9 +7,6 @@ rec {
   config = {
     allowUnfree = true;
     android_sdk.accept_license = true;
-    permittedInsecurePackages = [
-      "rider-2026.2.4.1"
-    ];
   };
 
   channelsOverlay =

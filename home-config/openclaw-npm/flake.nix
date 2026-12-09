@@ -19,7 +19,10 @@
     let
       system = "x86_64-linux";
 
-      pkgs = (import ../../lib/pkgs.nix { inherit inputs; }).mkPkgs { inherit system; };
+      pkgs = (import ../../lib/pkgs.nix { inherit inputs; }).mkPkgs {
+        inherit system;
+        extraOverlays = [ (import ./android-emulator.nix) ];
+      };
     in
     {
       homeConfigurations.openclaw-npm = home-manager.lib.homeManagerConfiguration {
