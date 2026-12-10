@@ -4,6 +4,7 @@ import argparse
 import fnmatch
 import shlex
 import shutil
+import signal
 import sys
 import time
 from dataclasses import dataclass
@@ -12,7 +13,7 @@ from pathlib import Path
 from . import flake as flake_mod
 from .backends import make_instance, open_instance
 from .fixtures import Check, Fixture, discover_checks, discover_fixtures, plan
-from .instance import BoxError, Host, Instance, note, sh
+from .instance import BoxError, Host, Instance, detach_commands, note, sh
 from .layers import BACKENDS, Layer, discover
 from .runner import report, run_checks
 from .targets import NAME_RE, Target, UsageError, instance_name, parse_target
@@ -183,7 +184,7 @@ def bring_up(host: Host, args, cleanup: bool):
     except BaseException:
         # `up` leaves a half-made instance to be looked at; `test` always cleans up.
         if cleanup:
-            inst.down()
+            tear_down(inst)
         raise
     return inst, prep.layers, lock
 
@@ -254,16 +255,16 @@ def cmd_test(host: Host, args) -> int:
     checks, fixtures = planned_checks(planned, split_names(args.tests), args.backend)
     started = time.monotonic()
     inst, layers, lock = bring_up(host, args, cleanup=True)
-    up = time.monotonic()
-    on_fixture = (lambda label, seconds: print(f"time {label} ({seconds:.1f}s)")) if args.timings else None
     try:
+        up = time.monotonic()
+        on_fixture = (lambda label, seconds: print(f"time {label} ({seconds:.1f}s)")) if args.timings else None
         ok = report(run_checks(inst, layers, checks, fixtures, on_fixture))
         if args.timings:
             end = time.monotonic()
             print(f"time up ({up - started:.1f}s), checks ({end - up:.1f}s), total ({end - started:.1f}s)")
     finally:
         if not args.keep:
-            inst.down()
+            tear_down(inst)
         lock.close()
     return 0 if ok else 1
 
@@ -287,7 +288,7 @@ def dispatch(host: Host, args) -> int:
     elif cmd == "down":
         inst = resolve(host, args.name)
         with inst.take_lock():
-            inst.down()
+            tear_down(inst)
     elif cmd == "status":
         inst = resolve(host, args.name)
         print(
@@ -309,7 +310,37 @@ def dispatch(host: Host, args) -> int:
     return 0
 
 
+STOP_SIGNALS = (signal.SIGTERM, signal.SIGHUP)
+
+
+def handle_stop_signals(handler, signals=STOP_SIGNALS) -> None:
+    for signum in signals:
+        # An ignored signal stays ignored: that is how `nohup` keeps a run alive.
+        if signal.getsignal(signum) != signal.SIG_IGN:
+            signal.signal(signum, handler)
+
+
+def ignore_stop_signals() -> None:
+    # A no-op handler, not SIG_IGN, so child processes keep the default.
+    # Ctrl-C too: a second one would cut the teardown short.
+    handle_stop_signals(lambda *_: None, (signal.SIGINT, *STOP_SIGNALS))
+
+
+def tear_down(inst: Instance) -> None:
+    # No stop signal may cut it short, neither box nor the podman and systemctl it runs.
+    ignore_stop_signals()
+    detach_commands()
+    inst.down()
+
+
+def exit_on_signal(signum: int, _frame) -> None:
+    ignore_stop_signals()  # `timeout` signals both the process and its group
+    sys.exit(128 + signum)
+
+
 def main() -> int:
+    # The default action would skip the `finally` blocks that remove the instance.
+    handle_stop_signals(exit_on_signal)
     args = build_parser().parse_args()
     try:
         return dispatch(Host.create(REPO), args)
