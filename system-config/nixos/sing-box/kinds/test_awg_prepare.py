@@ -76,6 +76,12 @@ class PrepareTest(unittest.TestCase):
         self.assertIn("AllowedIPs = 0.0.0.0/0\n", result.stdout)
         self.assertEqual((addr, addr6), ("10.8.1.2\n", "\n"))
 
+    def test_the_ipv6_default_route_counts_however_it_is_written(self):
+        for routes in ("::0/0", "::/1, 8000::/1,"):
+            with self.subTest(routes):
+                result, _, addr6, _ = self.run_prepare(CONF.replace("::/0", routes))
+                self.assertEqual((result.stderr, addr6), ("", "fd00::2\n"))
+
     def test_a_trailing_comma_in_address_is_ignored(self):
         result, addr, _, _ = self.run_prepare(CONF.replace("10.8.1.2/32", "10.8.1.2/32,"))
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -92,6 +98,7 @@ class PrepareTest(unittest.TestCase):
             "no AllowedIPs": CONF.replace("AllowedIPs = 0.0.0.0/0, ::/0\n", ""),
             "no address": CONF.replace("Address = fd00::2/128, 10.8.1.2/32\n", ""),
             "not an address": CONF.replace("10.8.1.2/32", "999.8.1.2/32"),
+            "not a network": CONF.replace("::/0", "everything"),
             "line without =": CONF + "garbage\n",
             "unknown section": CONF + "[Extra]\n",
         }

@@ -5,6 +5,7 @@ if (( CURRENT == skip + 1 )); then
   compadd -- ${(f)"$(_call_program tunnels via --list)"}
   (( skip == 1 )) && compadd -- --list --help
 else
+  [[ $words[skip+2] == -- ]] && (( CURRENT > skip + 2 )) && (( skip++ ))
   shift $(( skip + 1 )) words
   (( CURRENT -= skip + 1 ))
   _normal

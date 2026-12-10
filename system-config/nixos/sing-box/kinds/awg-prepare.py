@@ -10,7 +10,7 @@ import argparse
 import contextlib
 import re
 import sys
-from ipaddress import ip_address, ip_interface
+from ipaddress import collapse_addresses, ip_address, ip_interface, ip_network
 from pathlib import Path
 
 DROPPED_KEYS = {"table", "fwmark", "preup", "postup", "predown", "postdown", "saveconfig"}
@@ -70,13 +70,22 @@ def first_of_each_family(values, make):
     return found
 
 
+def routes_all_ipv6(routes):
+    """True when the entries together cover ::/0, however they are written; an entry that is no network is an error."""
+    try:
+        networks = [ip_network(route, strict=False) for route in routes if route]
+    except ValueError as error:
+        raise ProfileError(str(error)) from error
+    return any(net.prefixlen == 0 for net in collapse_addresses(net for net in networks if net.version == 6))
+
+
 def prepare(text, table, mark):
     """Return the profile awg-quick runs and the contents of the address4, address6 and DNS files."""
     kept, addresses, dns, routes = parse(text)
     interfaces = first_of_each_family(addresses, ip_interface)
     # IPv4 keeps the full default route the router always forced; IPv6 follows the profile's own routing.
-    if "::/0" not in routes:
-        interfaces.pop(6, None)
+    if not routes_all_ipv6(routes) and interfaces.pop(6, None):
+        print("awg-prepare: IPv6 Address ignored: AllowedIPs does not cover ::/0", file=sys.stderr)
     if not interfaces:
         raise ProfileError("no IPv4 Address, and no IPv6 Address with ::/0 in AllowedIPs, in the profile")
     # Tokens that are no IP address (a DNS search domain) are not servers.

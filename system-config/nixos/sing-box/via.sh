@@ -31,6 +31,7 @@ esac
 [ "$#" -gt 0 ] || fail "missing tunnel"
 tunnel=$1
 shift
+[ "${1-}" != -- ] || shift
 [ "$#" -gt 0 ] || fail "missing command"
 for known in "${tunnels[@]}"; do
   if [ "$known" = "$tunnel" ]; then
