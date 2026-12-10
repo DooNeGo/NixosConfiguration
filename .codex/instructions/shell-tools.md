@@ -25,7 +25,7 @@ How to write a script or CLI tool kept in a `.sh` or `.zsh` file. The Nix module
 ## Completion
 
 - Ship a zsh completion as `<dir>/_prog` (first line `#compdef prog`) in the same package under `share/zsh/site-functions`, and keep it in line with `--help`.
-- Test it with `zmodload zsh/zpty` and a temporary `compinit -d <file>`, reading the pty in a `zpty -r -t` loop. Done when real Tab output lists the subcommands and the dynamic values.
+- Test it with `zmodload zsh/zpty` and a temporary `compinit -d <file>`, reading the pty in a `zpty -r -t` loop. Done when real Tab output lists the subcommands and the dynamic values, and for a command that runs another command, that command and its arguments.
 - zsh caches completions in `~/.zcompdump*`; delete it after the first switch that adds a completion.
 
 ## Prompt hooks

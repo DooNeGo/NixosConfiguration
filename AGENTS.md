@@ -35,12 +35,12 @@ This repo is **not** one flake. Each flake has its own `flake.lock`, no flake pu
 
 ## Commands (run from repo root)
 
-Flakes see Git-tracked files. Use `git add -N` for new inputs before evaluating or building. The Codex patch hook registers added files and formats changed Nix files. For shell-generated changes and sessions without trusted hooks, run those steps explicitly. The `Stop` hook runs `scripts/lint.sh` when `.nix`, `.sh`, `.zsh` or `tools/box` files changed.
+Flakes see Git-tracked files. Use `git add -N` for new inputs before evaluating or building. The Codex patch hook registers added files and formats changed Nix files. For shell-generated changes and sessions without trusted hooks, run those steps explicitly. The `Stop` hook runs `scripts/lint.sh` when `.nix`, `.sh`, `.zsh`, completion (`_*`) or `tools/box` files changed.
 
 ```sh
 nix build --no-link ./system-config/nixos#nixosConfigurations.nixos.config.system.build.toplevel   # build the system without applying
 nix eval ./system-config/nixos#nixosConfigurations.nixos.config.<opt>    # inspect an option
-scripts/lint.sh                                       # deadnix + statix + nixfmt --check over all flakes (config: statix.toml), shellcheck over tracked *.sh and the `tools/box` fixtures, zsh -n over *.zsh, ruff over `tools/box`; run it without a pipe, `| tail` hides the exit status
+scripts/lint.sh                                       # deadnix + statix + nixfmt --check over all flakes (config: statix.toml), shellcheck over tracked *.sh and the `tools/box` fixtures, zsh -n over *.zsh and `_*` files with `#compdef`, ruff over `tools/box`; run it without a pipe, `| tail` hides the exit status
 ```
 
 `home-config/openclaw-npm/scripts/config-check.sh` validates an OpenClaw config on an isolated temp state dir without touching `~/.openclaw`.
@@ -77,6 +77,7 @@ In a review (code-review skill), leave out pure style and naming.
 
 ## Conventions and gotchas
 
+- Explain Linux networking and kernel mechanisms to the owner in plain words: what happens step by step, each term explained at first use.
 - Garbage collection (`nh`), generation count, journal limits, nix-daemon `TMPDIR`: `docs/nix-maintenance.md`.
 - Btrfs mounts, backups and settled decisions: `.codex/instructions/btrfs.md`; measurements and the runbook: `docs/btrfs.md`.
 - Before hand-writing a systemd unit, check whether the pinned nixpkgs already has an upstream module/option for it. Other conventions for `.nix` files (failure reporting, logic in `.sh`, layering, shared modules): `.codex/instructions/nix.md`.
@@ -91,7 +92,7 @@ Read the matching files before editing. Paths are relative to the repository roo
 | Scope | Instructions |
 |---|---|
 | `*.nix` | `.codex/instructions/nix.md` and `.codex/instructions/comments.md` |
-| `*.sh`, `*.zsh` | `.codex/instructions/shell-tools.md` and `.codex/instructions/comments.md` |
+| `*.sh`, `*.zsh`, completion `_*` | `.codex/instructions/shell-tools.md` and `.codex/instructions/comments.md` |
 | `tools/box/**` | `.codex/instructions/box.md` |
 | `system-config/nixos/{file-systems,backup,hardware-configuration}.nix`, `docs/btrfs.md`, `scripts/btrfs-*.sh` | `.codex/instructions/btrfs.md` |
 | `system-config/nixos/{hyprland-session,steam-bigpicture-session,remote-access,sddm,audio}.nix`, `home-config/mathew/hyprland/{session,monitors}.lua`, `home-config/mathew/hyprlock-initial.nix`, `docs/remote-access.md` | `.codex/instructions/remote-access.md` |

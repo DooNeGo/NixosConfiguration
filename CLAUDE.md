@@ -39,12 +39,12 @@ This repo is **not** one flake. Each flake has its own `flake.lock`, no flake pu
 
 ## Commands (run from repo root)
 
-Flakes see Git-tracked files. A file made with `Write` is registered with `git add -N` and a `.nix` file written or edited with `Edit`/`Write` is formatted by hooks (`.claude/settings.json`); for files made or changed through Bash run `git add -N` and `nixfmt` yourself. The `Stop` hook runs `scripts/lint.sh` when `.nix`, `.sh`, `.zsh` or `tools/box` files changed.
+Flakes see Git-tracked files. A file made with `Write` is registered with `git add -N` and a `.nix` file written or edited with `Edit`/`Write` is formatted by hooks (`.claude/settings.json`); for files made or changed through Bash run `git add -N` and `nixfmt` yourself. The `Stop` hook runs `scripts/lint.sh` when `.nix`, `.sh`, `.zsh`, completion (`_*`) or `tools/box` files changed.
 
 ```sh
 nix build --no-link ./system-config/nixos#nixosConfigurations.nixos.config.system.build.toplevel   # build the system without applying
 nix eval ./system-config/nixos#nixosConfigurations.nixos.config.<opt>    # inspect an option
-scripts/lint.sh                                       # deadnix + statix + nixfmt --check over all flakes (config: statix.toml), shellcheck over tracked *.sh and the `tools/box` fixtures, zsh -n over *.zsh, ruff over `tools/box`; run it without a pipe, `| tail` hides the exit status
+scripts/lint.sh                                       # deadnix + statix + nixfmt --check over all flakes (config: statix.toml), shellcheck over tracked *.sh and the `tools/box` fixtures, zsh -n over *.zsh and `_*` files with `#compdef`, ruff over `tools/box`; run it without a pipe, `| tail` hides the exit status
 ```
 
 `home-config/openclaw-npm/scripts/config-check.sh` validates an OpenClaw config on an isolated temp state dir without touching `~/.openclaw`.
@@ -80,6 +80,7 @@ In a review (`/code-review`), report what causes wrong behaviour, a failing chec
 
 ## Conventions and gotchas
 
+- Explain Linux networking and kernel mechanisms to the owner in plain words: what happens step by step, each term explained at first use.
 - Garbage collection (`nh`), generation count, journal limits, nix-daemon `TMPDIR`: `docs/nix-maintenance.md`.
 - Btrfs: measurements and the runbook are in `docs/btrfs.md`; settled decisions load as the `btrfs` rule.
 - Before hand-writing a systemd unit, check whether the pinned nixpkgs already has an upstream module/option for it. `mcp__nixos` searches the upstream channels, not the pinned release: check what it finds against the flake's inputs.
