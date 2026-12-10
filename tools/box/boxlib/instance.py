@@ -17,6 +17,15 @@ class BoxError(Exception):
     """A runtime failure: exit status 1."""
 
 
+_own_group = False
+
+
+def detach_commands() -> None:
+    """Every later command runs in its own process group, out of reach of a signal sent to box's group."""
+    global _own_group
+    _own_group = True
+
+
 def sh(
     cmd: list[str],
     *,
@@ -35,6 +44,7 @@ def sh(
         stdout=subprocess.PIPE if capture else None,
         stderr=subprocess.STDOUT if capture and not stdout_only else None,
         stdin=None if stdin else subprocess.DEVNULL,
+        process_group=0 if _own_group else None,
         check=False,
     )
     if check and result.returncode != 0:

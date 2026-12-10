@@ -3,6 +3,7 @@ paths:
   - "**/*.nix"
   - "**/*.sh"
   - "**/*.zsh"
+  - "_[a-z]*"
 ---
 
 # Comments

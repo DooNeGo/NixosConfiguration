@@ -1,9 +1,11 @@
+import os
+import signal
 import tempfile
 import unittest
 from pathlib import Path
 
-from boxlib import flake
-from boxlib.cli import select_checks, split_names
+from boxlib import flake, instance
+from boxlib.cli import STOP_SIGNALS, exit_on_signal, handle_stop_signals, select_checks, split_names, tear_down
 from boxlib.container import CDI_DEVICE, cdi_has_gpu, gpu_args
 from boxlib.fixtures import Check, Fixture, Ref, closure, discover_checks, parse_backends, parse_refs, plan
 from boxlib.layers import Layer, discover
@@ -306,6 +308,41 @@ class GpuTests(unittest.TestCase):
             run.mkdir()
             (run / "nvidia.json").write_text('{"kind": "nvidia.com/gpu", "devices": [{"name": "0"}, {"name": "all"}]}')
             self.assertTrue(cdi_has_gpu((str(etc), str(run))))
+
+
+class SignalTests(unittest.TestCase):
+    def setUp(self):
+        self.addCleanup(signal.signal, signal.SIGINT, signal.getsignal(signal.SIGINT))
+        for signum in STOP_SIGNALS:
+            self.addCleanup(signal.signal, signum, signal.signal(signum, signal.SIG_DFL))
+
+    def test_after_the_first_stop_signal_no_other_one_acts(self):
+        handle_stop_signals(exit_on_signal)
+        with self.assertRaises(SystemExit) as raised:
+            signal.raise_signal(signal.SIGTERM)
+        self.assertEqual(raised.exception.code, 128 + signal.SIGTERM)
+        signal.raise_signal(signal.SIGTERM)
+        signal.raise_signal(signal.SIGHUP)
+
+    def test_a_stop_signal_does_not_cut_the_teardown_short(self):
+        self.addCleanup(setattr, instance, "_own_group", False)
+        child_groups = []
+
+        class Interrupted:
+            def down(self):
+                signal.raise_signal(signal.SIGTERM)
+                signal.raise_signal(signal.SIGINT)
+                child_groups.append(instance.sh(["sh", "-c", "ps -o pgid= $$"], capture=True).stdout.strip())
+
+        handle_stop_signals(exit_on_signal)
+        tear_down(Interrupted())
+        self.assertEqual(len(child_groups), 1)
+        self.assertNotEqual(int(child_groups[0]), os.getpgrp())
+
+    def test_an_ignored_signal_stays_ignored(self):
+        signal.signal(signal.SIGHUP, signal.SIG_IGN)
+        handle_stop_signals(exit_on_signal)
+        self.assertEqual(signal.getsignal(signal.SIGHUP), signal.SIG_IGN)
 
 
 if __name__ == "__main__":
