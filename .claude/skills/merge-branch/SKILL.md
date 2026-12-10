@@ -1,14 +1,16 @@
 ---
 name: merge-branch
-description: Merges a finished branch into main - review check, squash to logical commits, fast-forward or merge commit, branch deletion. Use when the owner tells to merge a branch into main ("влей в main", "слей ветку").
+description: Merges a finished branch into main - review check, squash to logical commits, fast-forward or merge commit, branch deletion. Use when the owner tells to merge a branch into main or to prepare it for merge ("сливай", "готовь ветку к слиянию").
 argument-hint: "[branch] [--rebase-next BRANCH]"
 ---
 
 # Merge a branch into main
 
+A request to only prepare the branch stops after step 5: the merge waits for its own command.
+
 Arguments: $ARGUMENTS (default: the current branch)
 
-Done when the branch is merged into `main` (fast-forward for one commit, a merge commit for more), deleted, and nothing else was rebased, pushed or touched.
+Done when the branch is merged into `main` (fast-forward for one commit, a merge commit for more), deleted, and nothing else was rebased, pushed or touched. Preparing only is done when the commits are squashed, step 5 passes and nothing is merged.
 
 1. Unrelated changes (lock files, other agents' files) are reported and left out of every commit. The branch's own uncommitted work is committed in logical groups first (the merge command is the ask to commit); the review of step 3 covers the working tree when the branch has no commits.
 2. Harness pass, before the review (during the task the harness is not touched unless the owner asks): `grep -rn` the old wording of what the branch changed (a renamed term, option or file, a replaced behaviour) in docs, rules, skills, `CLAUDE.md`, `--help` and comments, and fix what went stale; update the memory files that name the branch or its state. Show the harness diff to the owner together with the review.

@@ -21,4 +21,4 @@ home-manager switch --flake ./home-config/mathew#mathew
 home-manager switch --flake ./home-config/openclaw-npm#openclaw-npm
 ```
 
-The darwin system and `DooNeGo` are switched on the Mac. Commit ("Update flakes") only when asked.
+The darwin system and `DooNeGo` are switched on the Mac. Commit as the git workflow in `CLAUDE.md` says (message "Update flakes").
