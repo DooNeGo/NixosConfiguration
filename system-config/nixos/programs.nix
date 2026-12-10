@@ -7,6 +7,8 @@
     nixfmt-tree
     deadnix
     statix
+    shellcheck
+    ruff
     jq
     sshpass
     home-manager
