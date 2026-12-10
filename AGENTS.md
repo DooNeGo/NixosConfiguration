@@ -4,7 +4,7 @@
 
 Personal NixOS + Home Manager configuration for the host `nixos` (x86_64-linux, Hyprland desktop, NVIDIA), plus nix-darwin + Home Manager for the owner's `macbook-air-m1` (aarch64-darwin). Verification means evaluating or building the changed Nix outputs and running the component tests listed below. The darwin outputs cannot be built on this machine: evaluate them here, the owner builds and switches on the Mac. Build and verify, then hand `switch` (`nixos-rebuild`, `home-manager`) and any `chown`/`rm` under `/home` or `/games` to the owner, except a named path of the agent user `openclaw-npm` that the owner explicitly asks to delete.
 
-Ignore `openclaw-local/` and other nix-openclaw workspace files (a separate agent), `reports/` and `research_notes/` (untracked research) and `result` in the root.
+`reports/` and `research_notes/` hold untracked research: read them when they help. Never commit them or `result` in the root.
 
 ## Git workflow
 
@@ -35,7 +35,7 @@ This repo is **not** one flake. Each flake has its own `flake.lock`, no flake pu
 
 ## Commands (run from repo root)
 
-Flakes see Git-tracked files. Use `git add -N` for new inputs before evaluating or building. The Codex patch hook registers added files and formats changed Nix files. For shell-generated changes and sessions without trusted hooks, run those steps explicitly. The `Stop` hook runs `scripts/lint.sh` when `.nix`, `.sh`, `.zsh`, completion (`_*`) or `tools/box` files changed.
+Flakes see Git-tracked files. Use `git add -N` for new inputs before evaluating or building. The Codex patch hook registers added files and formats changed Nix files. For shell-generated changes and sessions without trusted hooks, run those steps explicitly. The `Stop` hook runs `scripts/lint.sh` when `.nix`, `.sh`, `.zsh`, completion (`_*`) or `tools/box` files changed. Every commit and merge commit (not a rebase or cherry-pick) runs the lint of the whole working tree first (`.githooks/pre-commit`; once per clone: `git config core.hooksPath .githooks`).
 
 ```sh
 nix build --no-link ./system-config/nixos#nixosConfigurations.nixos.config.system.build.toplevel   # build the system without applying
@@ -60,7 +60,7 @@ To test what the owner's `switch` cannot check safely (session order, hyprlock, 
 | Changed path | Build |
 |---|---|
 | `system-config/nixos/` | the system `toplevel` (first command above); for `sing-box/` also `python3 -B -m unittest discover -s system-config/nixos/sing-box -p 'test_*.py'` |
-| `tools/box/` | `tools/box/box build --system nixos --home mathew` (and `--backend vm`), `python3 -m unittest discover -s tools/box/tests -t tools/box` and `scripts/lint.sh` (ruff) |
+| `tools/box/` | `tools/box/box test --system nixos --home mathew` (and `--backend vm`), `python3 -m unittest discover -s tools/box/tests -t tools/box` and `scripts/lint.sh` (ruff) |
 | `system-config/darwin/` | the darwin eval: `nix eval --raw ./system-config/darwin#darwinConfigurations.macbook-air-m1.config.system.build.toplevel.drvPath` (evaluation only) |
 | `system-config/shared/` | the system `toplevel` and the darwin eval |
 | `home-config/DooNeGo/` | the `DooNeGo` eval: `nix eval --raw ./home-config/DooNeGo#homeConfigurations.DooNeGo.activationPackage.drvPath` |
@@ -81,7 +81,7 @@ In a review (code-review skill), leave out pure style and naming.
 - Garbage collection (`nh`), generation count, journal limits, nix-daemon `TMPDIR`: `docs/nix-maintenance.md`.
 - Btrfs mounts, backups and settled decisions: `.codex/instructions/btrfs.md`; measurements and the runbook: `docs/btrfs.md`.
 - Before hand-writing a systemd unit, check whether the pinned nixpkgs already has an upstream module/option for it. Other conventions for `.nix` files (failure reporting, logic in `.sh`, layering, shared modules): `.codex/instructions/nix.md`.
-- Secrets use agenix (`secrets.nix` lists recipients, encrypted files are `secrets/*.age`): never print or commit plaintext secrets. Creating one and the generated `sing-box` config: `.codex/instructions/secrets.md`; AmneziaWG under sing-box and the Tailscale exit node: `docs/sing-box-tunnels.md`.
+- Secrets use agenix (`secrets.nix` lists recipients, encrypted files are `secrets/*.age`): never print or commit plaintext secrets. The only recipient is the host key; create one with `agenix -e secrets/<name>.age` from the repo root, after adding it to `secrets.nix`. AmneziaWG under sing-box and the Tailscale exit node: `docs/sing-box-tunnels.md`.
 - `git status` may show lock-file changes you didn't make (e.g. `flake.lock`); report them separately rather than folding them into your change.
 - The repo is shared by group `users` (`mathew` and `openclaw-npm`). If commits or branch switches fail with a permission error, `.git` has lost group write: `chmod -R g+w .git`. `system-config/nixos/shared-repo-acl.nix` gives the group a recursive default ACL on the repo, so new files stay writable for both users.
 
@@ -96,7 +96,6 @@ Read the matching files before editing. Paths are relative to the repository roo
 | `tools/box/**` | `.codex/instructions/box.md` |
 | `system-config/nixos/{file-systems,backup,hardware-configuration}.nix`, `docs/btrfs.md`, `scripts/btrfs-*.sh` | `.codex/instructions/btrfs.md` |
 | `system-config/nixos/{hyprland-session,steam-bigpicture-session,remote-access,sddm,audio}.nix`, `home-config/mathew/hyprland/{session,monitors}.lua`, `home-config/mathew/hyprlock-initial.nix`, `docs/remote-access.md` | `.codex/instructions/remote-access.md` |
-| `secrets.nix`, `secrets/**`, `system-config/nixos/sing-box{.nix,/**}` | `.codex/instructions/secrets.md` |
 | `.codex/config.toml`, `.codex/hooks.json`, `.codex/hooks/**` | `.codex/instructions/settings-json.md` |
 
 Project skills live in `.agents/skills/`. The workspace NixOS MCP server, hook trust and verification are documented in `docs/codex-harness.md`.

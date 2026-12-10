@@ -1,0 +1,3 @@
+#!/usr/bin/env bash
+# Every commit and merge commit passes the lint of the working tree. Once per clone: git config core.hooksPath .githooks
+exec scripts/lint.sh

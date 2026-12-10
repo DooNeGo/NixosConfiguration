@@ -26,8 +26,6 @@
       psmisc
       yt-dlp
       python3
-      shellcheck
-      ruff
       uv
       mcp-nixos
       bubblewrap

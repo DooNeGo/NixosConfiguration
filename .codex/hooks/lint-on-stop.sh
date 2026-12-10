@@ -7,7 +7,7 @@ if [ "$(jq -r '.stop_hook_active // false' <<< "$input")" = true ]; then
 fi
 
 cd "$(git rev-parse --show-toplevel)"
-if [ -z "$(git status --porcelain -- '*.nix' '*.sh' '*.zsh' ':(glob)**/_*' tools/box)" ]; then
+if [ -z "$(git status --porcelain -- '*.nix' '*.sh' '*.zsh' ':(glob)**/_*' .githooks tools/box)" ]; then
   exit 0
 fi
 

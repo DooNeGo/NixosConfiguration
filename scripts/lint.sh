@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Lint every .nix file in the repo (all flakes): deadnix (unused code), statix (anti-patterns), nixfmt (formatting),
-# every tracked .sh file with shellcheck, every .zsh file and `_*` completion file with zsh -n, and Python tools and tests with ruff.
+# every tracked .sh file and Git hook with shellcheck, every .zsh file and `_*` completion file with zsh -n, and Python tools and tests with ruff.
 # Config: statix.toml. hardware-configuration.nix is generated and excluded.
-# Usage: scripts/lint.sh   (the tools are installed system-wide, see system-config/nixos/configuration.nix;
+# Usage: scripts/lint.sh   (the tools are installed system-wide, see system-config/nixos/programs.nix;
 #                           until they are, it falls back to `nix shell`)
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -18,15 +18,22 @@ if ! command -v deadnix > /dev/null || ! command -v statix > /dev/null || ! comm
   LINT_IN_NIX_SHELL=1 exec nix shell nixpkgs#deadnix nixpkgs#statix nixpkgs#nixfmt nixpkgs#shellcheck nixpkgs#ruff nixpkgs#zsh --command "$0" "$@"
 fi
 
+# Tracked files that still exist: a deletion that is not staged yet must not fail the commit hook.
+tracked() {
+  git ls-files -z "$@" | while IFS= read -r -d '' file; do
+    if [ -e "$file" ]; then printf '%s\0' "$file"; fi
+  done
+}
+
 deadnix --fail . --exclude system-config/nixos/hardware-configuration.nix
 statix check .
-git ls-files -z '*.nix' ':!system-config/nixos/hardware-configuration.nix' | xargs -0 nixfmt --check
-git ls-files -z '*.sh' | xargs -0 shellcheck
-git ls-files -z '*.zsh' | xargs -0 -n1 zsh -n
+tracked '*.nix' ':!system-config/nixos/hardware-configuration.nix' | xargs -0 nixfmt --check
+tracked '*.sh' '.githooks/*' | xargs -0 shellcheck
+tracked '*.zsh' | xargs -0 -n1 zsh -n
 # Completion functions are named _prog, with no extension.
 { git grep -lz '^#compdef' -- ':(glob)**/_*' || true; } | xargs -0 -r -n1 zsh -n
 # Fixtures have no extension; they use the helpers and variables of the lib.sh that runs before them (SC2154).
-git ls-files -z 'tools/box/*/fixtures/*/setup' 'tools/box/*/fixtures/*/teardown' | xargs -0 shellcheck -e SC2154
+tracked 'tools/box/*/fixtures/*/setup' 'tools/box/*/fixtures/*/teardown' | xargs -0 shellcheck -e SC2154
 # tools/box/box has no .py extension: ruff lints a file named on the command line regardless.
 ruff check tools/box tools/box/box
 ruff format --check tools/box tools/box/box

@@ -13,6 +13,7 @@ For a trusted workspace, Codex reads `.codex/hooks.json`. Review the hooks in `/
 - Before a shell command, the Git guard checks protected operations. Merging into `main` uses the flow below. The owner runs other protected operations from their terminal. Force pushes are prohibited.
 - After a Codex patch, the patch hook runs `git add -N` for new, non-ignored files and `nixfmt` on touched Nix files other than generated hardware configurations. For shell-generated changes, perform those operations explicitly as needed.
 - At the end of a turn with Nix, shell or box edits, the stop hook runs `scripts/lint.sh`. On failure it surfaces the output and allows one continuation.
+- Every commit and merge commit (not a rebase or cherry-pick) also runs `scripts/lint.sh` on the whole working tree through the Git hooks in `.githooks/`, whoever makes it, so an unfinished file elsewhere stops the commit; enable it once per clone with `git config core.hooksPath .githooks`.
 
 Check hook changes with shellcheck and representative JSON payloads. For a live check, start a fresh session from the repository root, confirm the hooks in `/hooks`, and test patch handling against a disposable worktree.
 
